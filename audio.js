@@ -1,0 +1,107 @@
+import {metroVolumeLevel, initVolumeBus, rampVolumeBus, metroClick, rhythmSignal, rhythmDetector, rhythmThreshold, rhythmObserveNoise} from './core.js';
+export const SETTINGS_KEY='rhythm-lab-dev:settings:v1';
+export const DEFAULTS=Object.freeze({bpm:120,beats:4,unit:4,sub:1,sound:'clear',offVolume:1,onVolume:1,correction:100,aec:false,sensitivity:50});
+const integer=(v,a,b)=>Number.isInteger(v)&&v>=a&&v<=b;
+export function validateSettings(raw){
+  const d={...DEFAULTS};
+  if(!raw||typeof raw!=='object')return d;
+  for(const [k,a,b] of [['bpm',20,300],['beats',1,12],['offVolume',0,100],['onVolume',0,100],['correction',25,100],['sensitivity',0,100]])if(integer(raw[k],a,b))d[k]=raw[k];
+  if([2,4,8].includes(raw.unit))d.unit=raw.unit;
+  if([1,2,3,4].includes(raw.sub))d.sub=raw.sub;
+  if(['click','wood','beep','clear','visual'].includes(raw.sound))d.sound=raw.sound;
+  if(typeof raw.aec==='boolean')d.aec=raw.aec;
+  return d;
+}
+export function loadSettings(storage){try{const raw=JSON.parse(storage.getItem(SETTINGS_KEY));return {settings:validateSettings(raw?.version===1?raw.settings:null),warning:raw&&raw.version!==1?'設定形式が不明。初期値を使用。':''};}catch{return {settings:{...DEFAULTS},warning:'設定を読み込めません。初期値を使用。'};}}
+export function saveSettings(storage,settings){try{storage.setItem(SETTINGS_KEY,JSON.stringify({version:1,settings:validateSettings(settings)}));return true;}catch{return false;}}
+const timeout=(promise,ms=5000)=>{let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('音声処理タイムアウト')),ms);})]).finally(()=>clearTimeout(timer));};
+export class AudioEngine{
+  constructor({env=globalThis,onChange=()=>{},onError=()=>{}}={}){
+    this.env=env;this.onChange=onChange;this.onError=onError;this.group=null;this.mic=null;this.metro=null;this.closing=null;this.fault=false;this.settings={...DEFAULTS};
+  }
+  notify(){this.onChange();}
+  route(type){try{if(this.env.navigator.audioSession)this.env.navigator.audioSession.type=type;}catch{}}
+  acquire(job){
+    if(this.closing||this.fault)throw Error('音声終了処理中または異常状態です。');
+    if(!this.group){
+      const AC=this.env.AudioContext||this.env.webkitAudioContext;if(!AC)throw Error('Web Audio非対応');
+      // Preserve explicit duplex routing verified by Whistle Lab.
+      this.route('play-and-record');
+      let c;try{c=new AC();}catch(e){this.route('auto');throw e;}
+      const g=this.group={c,owners:new Set(),ready:null};
+      g.ready=c.state==='running'?Promise.resolve():timeout(c.resume());
+      c.addEventListener?.('statechange',()=>{if(this.group===g&&['interrupted','closed','suspended'].includes(c.state)&&[this.mic,this.metro].some(j=>j?.phase==='running'&&j.audio===c)){void this.stopAll();this.onError('音声処理が中断されました。');}});
+    }
+    const g=this.group;g.owners.add(job);job.group=g;job.audio=g.c;return g.ready;
+  }
+  async release(job){
+    const g=job.group;if(!g)return;job.group=null;g.owners.delete(job);
+    if(g!==this.group||g.owners.size)return;
+    this.group=null;
+    this.closing=(async()=>{try{if(g.c.state!=='closed')await timeout(g.c.close());}catch{this.fault=true;this.onError('音声終了エラー。ページを再読み込みしてください。');}finally{this.route('auto');}})();
+    await this.closing;this.closing=null;this.notify();
+  }
+  level(){const s=this.settings;return metroVolumeLevel(s.aec?s.onVolume:s.offVolume)*(s.aec&&this.mic?.aecRequested?s.correction/100:1);}
+  setSettings(next){this.settings=validateSettings(next);const j=this.metro;if(j?.phase==='running'&&j.volumeBus)try{rampVolumeBus(j,this.level());j.config.volume=this.settings.aec?this.settings.onVolume:this.settings.offVolume;}catch(e){void this.stopMetro();this.onError(e.message);}this.notify();}
+  async startMic(){
+    if(this.mic||this.closing||this.fault)return;
+    const job=this.mic={phase:'starting',aecRequested:this.settings.aec,actual:null,stream:null,source:null,an:null,det:rhythmDetector()};this.setSettings(this.settings);
+    try{
+      if(!this.env.isSecureContext||!this.env.navigator.mediaDevices?.getUserMedia)throw Error('マイクにはHTTPSが必要です。');
+      await this.acquire(job);if(this.mic!==job||job.finishing)return;
+      const stream=await this.env.navigator.mediaDevices.getUserMedia({audio:{echoCancellation:job.aecRequested,noiseSuppression:false,autoGainControl:false,channelCount:1},video:false});
+      if(this.mic!==job||job.finishing||this.env.document?.hidden){stream.getTracks().forEach(t=>t.stop());if(this.mic===job)await this.stopMic();return;}
+      job.stream=stream;if(job.audio.state!=='running')await timeout(job.audio.resume());
+      if(this.mic!==job||job.finishing)return;
+      if(job.audio.state!=='running')throw Error('音声処理が中断されています。');
+      job.an=job.audio.createAnalyser();job.an.fftSize=8192;job.source=job.audio.createMediaStreamSource(stream);job.source.connect(job.an);
+      job.wave=new Float32Array(job.an.fftSize);
+      try{job.actual=stream.getAudioTracks()[0]?.getSettings?.().echoCancellation??null;}catch{}
+      stream.getAudioTracks().forEach(t=>t.addEventListener?.('ended',()=>{if(this.mic===job)void this.stopMic();}));
+      job.phase='running';this.setSettings(this.settings);
+    }catch(e){if(this.mic===job){await this.stopMic();this.onError('マイク開始不可：'+e.message);}}
+  }
+  async stopMic(){
+    const j=this.mic;if(!j||j.finishing)return;j.finishing=true;j.phase='stopping';this.notify();
+    j.stream?.getTracks().forEach(t=>t.stop());try{j.source?.disconnect();j.an?.disconnect();}catch{}
+    await this.release(j);if(this.mic===j)this.mic=null;this.setSettings(this.settings);
+  }
+  readInput(){const j=this.mic;if(j?.phase!=='running')return null;j.an.getFloatTimeDomainData(j.wave);
+    let sum=0;for(const x of j.wave)sum+=x*x;
+    const db=20*Math.log10(Math.max(1e-9,Math.sqrt(sum/j.wave.length)));
+    const gate=rhythmThreshold(j.det,this.settings.sensitivity);
+    const signal=rhythmSignal(j.wave,j.audio.sampleRate,200,12000,gate,gate-7,0,.55-.0027*this.settings.sensitivity);
+    rhythmObserveNoise(j.det,signal);return {db,gate,tonal:signal.tonal&&signal.db>=gate,frequency:signal.frequency};}
+  async startMetro(){
+    if(this.metro||this.closing||this.fault)return;
+    const s=this.settings,job=this.metro={phase:'starting',config:{...s,step:60/s.bpm/s.sub,volume:s.aec?s.onVolume:s.offVolume,accents:Array.from({length:s.beats},(_,i)=>i===0?2:1)},nodes:new Set(),next:0,finishing:false,timer:null};this.notify();
+    try{
+      if(job.config.sound==='visual'){job.origin=this.env.performance.now()/1000;job.phase='running';this.notify();return;}
+      await this.acquire(job);if(this.metro!==job||job.finishing)return;
+      if(job.audio.state!=='running')throw Error('音声処理が中断されています。');
+      initVolumeBus(job,this.level());job.origin=job.audio.currentTime+.12;job.phase='running';this.notify();this.pump(job);
+    }catch(e){if(this.metro===job){await this.stopMetro();this.onError('クリック開始不可：'+e.message);}}
+  }
+  pump(job){
+    if(this.metro!==job||job.finishing||job.phase!=='running')return;
+    try{const now=job.audio.currentTime,step=job.config.step;
+      if(job.audio.state!=='running'||job.origin+job.next*step<now+.004)throw Error('クリック同期中断。再開してください。');
+      let n=0;while(job.origin+job.next*step<=now+.12&&n++<16){metroClick(job,job.next,job.origin+job.next*step);job.next++;}
+      job.timer=setTimeout(()=>this.pump(job),25);
+    }catch(e){void this.stopMetro();this.onError(e.message);}
+  }
+  beat(){const j=this.metro;if(j?.phase!=='running')return null;const now=j.audio?j.audio.currentTime:this.env.performance.now()/1000,elapsed=now-j.origin;if(elapsed<0)return null;let i=Math.floor(elapsed/j.config.step);return {beat:Math.floor(i/j.config.sub)%j.config.beats+1,part:i%j.config.sub+1,pulse:elapsed-i*j.config.step<Math.min(.09,j.config.step/2)};}
+  async stopMetro(){const j=this.metro;if(!j||j.finishing)return;j.finishing=true;j.phase='stopping';clearTimeout(j.timer);this.notify();
+    for(const node of j.nodes){try{node.osc.onended=null;node.osc.stop();}catch{}try{node.osc.disconnect();node.gain.disconnect();}catch{}}
+    j.nodes.clear();try{j.volumeBus?.disconnect();}catch{}await this.release(j);if(this.metro===j)this.metro=null;this.notify();
+  }
+  async stopAll(){await Promise.allSettled([this.stopMetro(),this.stopMic()]);}
+}
+// Standalone monotonic timer state, independent of UI/audio.
+export class PracticeClock{
+  constructor(now=()=>performance.now()){this.now=now;this.total=0;this.started=null;}
+  start(){if(this.started===null)this.started=this.now();}
+  pause(){if(this.started!==null){this.total+=Math.max(0,this.now()-this.started);this.started=null;}}
+  reset(){this.total=0;this.started=null;}
+  elapsed(){return this.total+(this.started===null?0:Math.max(0,this.now()-this.started));}
+}
