@@ -61,7 +61,7 @@ export class RhythmFusion{
     const previous=this.events.at(-1),dt=previous&&previous.segment===event.segment?event.timeMs-previous.timeMs:Infinity;
     // Only close candidates with corroborating context are merged. Distinct primary attacks
     // are never collapsed merely because they fall in the same beat or timing grid.
-    if(previous&&kind===previous.kind&&dt>=0&&dt<=12&&(!isPrimary||!previous.primary||event.types.includes('transient')&&!event.types.includes('attack'))){
+    if(previous&&kind===previous.kind&&dt>=0&&dt<=(event.producer==='stable'&&!event.types.includes('attack')?22:12)&&(!isPrimary||!previous.primary||event.types.includes('transient')&&!event.types.includes('attack')||event.producer==='stable'&&event.types.includes('weak')&&!event.types.includes('attack'))){
       previous.types=[...new Set([...previous.types,...event.types])];return previous;
     }
     if(previous?.kind==='onset'&&kind==='change'&&dt>=0&&dt<=32){

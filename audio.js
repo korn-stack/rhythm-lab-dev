@@ -1,9 +1,9 @@
 import {metroVolumeLevel, initVolumeBus, rampVolumeBus, metroClick, metroClickFrequency} from './core.js';
-import {InputFrames} from './capture.js?v=RL02S3V12';
-import {RhythmCandidates,PROFILE_NAMES} from './detector.js?v=RL02S3V12';
-import {RhythmFusion,clickEvidence} from './rhythm.js?v=RL02S3V12';
+import {InputFrames} from './capture.js?v=RLS3V1V11';
+import {RecoveryDetector,PROFILE_NAMES} from './recovery.js?v=RLS3V1V11';
+import {RhythmFusion,clickEvidence} from './rhythm.js?v=RLS3V1V11';
 export const SETTINGS_KEY='rhythm-lab-dev:settings:v1';
-export const DEFAULTS=Object.freeze({bpm:120,beats:4,unit:4,sub:1,sound:'clear',offVolume:1,onVolume:1,correction:100,aec:false,sensitivity:50,micMode:'needed',mode:'metro',profile:'auto',detectorMask:31,autoSensitivity:true});
+export const DEFAULTS=Object.freeze({bpm:120,beats:4,unit:4,sub:1,sound:'clear',offVolume:1,onVolume:1,correction:100,aec:false,sensitivity:50,micMode:'needed',mode:'metro',profile:'auto',detectorMask:31,autoSensitivity:false,recoveryRevision:1});
 const integer=(v,a,b)=>Number.isInteger(v)&&v>=a&&v<=b;
 export function validateSettings(raw){
   const d={...DEFAULTS};
@@ -19,7 +19,7 @@ export function validateSettings(raw){
   if(['metro','visual','guided','free'].includes(raw.mode))d.mode=raw.mode;
   return d;
 }
-export function loadSettings(storage){try{const raw=JSON.parse(storage.getItem(SETTINGS_KEY));return {settings:validateSettings(raw?.version===1?raw.settings:null),warning:raw&&raw.version!==1?'設定形式が不明。初期値を使用。':''};}catch{return {settings:{...DEFAULTS},warning:'設定を読み込めません。初期値を使用。'};}}
+export function loadSettings(storage){try{const raw=JSON.parse(storage.getItem(SETTINGS_KEY));const settings=validateSettings(raw?.version===1?raw.settings:null);const migrate=raw?.version===1&&raw.settings?.recoveryRevision!==1;if(migrate)settings.autoSensitivity=false;return {settings,warning:raw&&raw.version!==1?'設定形式が不明。初期値を使用。':migrate?'安定性復旧のため自動感度をOFFにしました。感度の値は維持しています。':''};}catch{return {settings:{...DEFAULTS},warning:'設定を読み込めません。初期値を使用。'};}}
 export function saveSettings(storage,settings){try{storage.setItem(SETTINGS_KEY,JSON.stringify({version:1,settings:validateSettings(settings)}));return true;}catch{return false;}}
 const timeout=(promise,ms=5000)=>{let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('音声処理タイムアウト')),ms);})]).finally(()=>clearTimeout(timer));};
 export class AudioEngine{
@@ -80,7 +80,7 @@ export class AudioEngine{
       let loading=this.captureModules.get(c);if(!loading){loading=timeout(c.audioWorklet.addModule(new URL('./capture-worklet.js?v=RL02S1V12',import.meta.url)));this.captureModules.set(c,loading);}
       await loading;if(this.mic!==job||job.finishing)return;
       const node=new Node(c,'lab-capture-v1',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
-      job.capture=node;job.frames=new InputFrames(c.sampleRate);job.detectors=new RhythmCandidates(c.sampleRate,{session:++this.captureSequence,profile:this.settings.profile,sensitivity:this.settings.sensitivity,mask:this.settings.detectorMask,advanced:true,autoSensitivity:this.settings.autoSensitivity});
+      job.capture=node;job.frames=new InputFrames(c.sampleRate);job.detectors=new RecoveryDetector(c.sampleRate,{session:++this.captureSequence,profile:this.settings.profile,sensitivity:this.settings.sensitivity,mask:this.settings.detectorMask,autoSensitivity:this.settings.autoSensitivity});
       node.port.onmessage=e=>{const b=e.data?.buffer;if(!(b instanceof ArrayBuffer))return;if(this.mic!==job||job.finishing||job.capture!==node)return;
         try{const a=new Float32Array(b);if(job.frames.accept(e.data.start,a)){const priorGaps=job.detectors.gaps;job.detectors.push(e.data.start,a);
           if(job.detectors.gaps!==priorGaps)job.rhythm.gap();

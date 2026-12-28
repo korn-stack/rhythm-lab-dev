@@ -1,6 +1,6 @@
-import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RL02S3V12';
+import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RLS3V1V11';
 import {practiceFormat} from './core.js';
-import {PracticeSession,MODES} from './practice.js?v=RL02S3V12';
+import {PracticeSession,MODES} from './practice.js?v=RLS3V1V11';
 const $=id=>document.getElementById(id),text=(id,v)=>{if($(id).textContent!==String(v))$(id).textContent=v;};
 let storage;try{storage=window.localStorage;}catch{}
 const loaded=loadSettings(storage);let settings=loaded.settings;
@@ -9,7 +9,7 @@ const engine=new AudioEngine({onChange:()=>{render();session?.reconcile();},onEr
 session=new PracticeSession(engine,{onChange:render,onStatus:m=>text('status',m)});
 engine.settings=settings;
 const featureIds={featAttack:1,featTransient:2,featChange:4,featWeak:8,featLow:16};
-const causeNames={attack:'立ち上がり',transient:'打撃・短音',change:'構造変化',weak:'弱音','low-change':'低音変化'};
+const causeNames={attack:'立ち上がり',transient:'打撃・短音',change:'構造変化',weak:'弱音','low-change':'低音変化','pitch-change':'音程変化（補助）'};
 const modes={modeMetro:'metro',modeVisual:'visual',modeGuided:'guided',modeFree:'free'};
 function volumeKey(){return settings.aec?'onVolume':'offVolume';}
 function render(){
@@ -73,7 +73,7 @@ let lastInput=-Infinity;function frame(t){const b=engine.beat();text('beat',b?b.
     }
     text('rhythmSummary',summary);
     const candidate=d?.last;
-    text('candidateDetail',d?('検出しきい値 '+d.gate.toFixed(1)+' dBFS ／ 環境音 '+(Number.isFinite(d.noiseFloor)?d.noiseFloor.toFixed(1)+' dBFS':'未確定')+(candidate?' ／ 直近候補：'+candidate.types.map(k=>causeNames[k]||k).join('・'):'')+(d.clip?' ／ 入力過大':'')+(d.gaps?' ／ 入力欠損 '+d.gaps+'回':'')):'');
+    text('candidateDetail',d?('検出しきい値 '+d.gate.toFixed(1)+' dBFS ／ 環境音 '+(Number.isFinite(d.noiseFloor)?d.noiseFloor.toFixed(1)+' dBFS':'未確定')+' ／ 実効感度 '+(Number.isFinite(d.effectiveSensitivity)?Math.round(d.effectiveSensitivity)+'%':'未確認')+' ／ 音程補助 '+(d.pitchStatus??'未確認')+(candidate?' ／ 直近候補：'+candidate.types.map(k=>causeNames[k]||k).join('・'):'')+(d.clip?' ／ 入力過大':'')+(d.gaps?' ／ 入力欠損 '+d.gaps+'回':'')):'');
     const info=engine.mic?.inputInfo;text('inputInfo',info?'入力：'+(info.label||'機器名未確認')+' ／ '+info.sampleRate+' Hz ／ 出力経路・実機遅延未確認':'');
     const label={onset:'発音',change:'変化候補',uncertain:'判別保留','click-like':'クリック候補'};
     text('historyDetail',r?.history?.length?'直近：'+r.history.slice(-8).map(x=>label[x.kind]+(x.delta!==null?' '+signed(x.delta):'')).join(' ／ '):'');
@@ -81,6 +81,7 @@ let lastInput=-Infinity;function frame(t){const b=engine.beat();text('beat',b?b.
   }
   requestAnimationFrame(frame);
 }
+if(loaded.warning?.startsWith('安定性復旧'))saveSettings(storage,settings);
 sync();text('storage',loaded.warning||'設定はこのブラウザに保存します。');requestAnimationFrame(frame);
 // One attempt on load only when explicitly opted in. No automatic retry on foreground.
 if(settings.micMode==='startup'&&!document.hidden)void engine.startMic().then(()=>{if(!engine.mic)text('status','自動起動できません。右上のマイクボタンから開始してください。');});
