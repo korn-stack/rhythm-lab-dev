@@ -15,11 +15,12 @@ let frame=rate;
 const send=(end,kind='silence')=>{while(frame<end){const n=Math.min(960,end-frame),start=frame;frame+=n;now=Math.max(now,frame/rate*1000);j.audio.currentTime=now/1000;const a=Float32Array.from({length:n},(_,i)=>kind==='tone'?.08*Math.sin(2*Math.PI*55*(start+i)/rate):0);node.port.onmessage({data:{start,buffer:a.buffer}});}};
 send(rate*1.3);send(rate*1.6,'tone');send(rate*1.8);
 assert.equal(j.rhythm.accepted,1);
+assert.equal(e.readRhythmLive().accepted,1);
 assert(j.rhythm.candidateHistory.length);
 console.log('PASS actual onset before reset');
 send(rate*1.82,'tone'); // pending attack near reset
 now=1860;j.audio.currentTime=1.86;
-const clockBefore=clock.elapsed(),beatBefore=e.beat();assert(e.resetRhythm());assert.equal(j.rhythm.accepted,0);assert.equal(j.rhythm.changes,0);assert.equal(j.rhythm.events.length,0);assert.equal(j.rhythm.candidateHistory.length,0);assert.equal(j.rhythm.snapshot().offset,null);assert.equal(j.rhythm.snapshot().interval,null);assert.equal(j.pending.length,0);
+const clockBefore=clock.elapsed(),beatBefore=e.beat();assert(e.resetRhythm());assert.equal(j.rhythm.accepted,0);assert.equal(e.readRhythmLive().accepted,0);assert.equal(j.rhythm.changes,0);assert.equal(j.rhythm.events.length,0);assert.equal(j.rhythm.candidateHistory.length,0);assert.equal(j.rhythm.snapshot().offset,null);assert.equal(j.rhythm.snapshot().interval,null);assert.equal(j.pending.length,0);
 assert.equal(e.mic,j);assert.equal(e.metro,m);assert.equal(j.detectors,det);assert.equal(j.stream,stream);assert.equal(e.group,owner);assert.equal(j.rhythm.originMs,origin);assert.equal(j.rhythm.stepMs,step);assert.equal(j.rhythm.mode,'visual');assert.equal(e.settings,settings);assert.equal(s.phase,'running');assert.equal(clock.elapsed(),clockBefore);assert.deepEqual(e.beat(),beatBefore);assert.equal(requests,1);assert.equal(stops,0);
 console.log('PASS reset clears measurement and preserves microphone, grid, session, settings and timer');
 send(rate*1.86,'tone');send(rate*2.1);

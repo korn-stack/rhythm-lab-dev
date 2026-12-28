@@ -38,15 +38,18 @@ class FastEvidence{
       if(knownAt(frame)){this.lastAttack=frame;this.motion=null;this.anchor=null;this.obs=[];}
       // Short excitation is remembered until the next 15ms show a sustained envelope rise.
       // This does not require a silent gap and does not count periodic low-frequency peaks.
-      if(this.pending&&end-this.pending.frame>=this.rate*.020){
+      if(this.pending&&end-this.pending.frame>=this.rate*(this.pending.fast ? .015 : .020)){
         const q=this.pending;this.pending=null;
-        if(fastEnabled&&db(avg('p',3))>Math.max(gate+4,q.prior+2.2)&&q.frame-this.lastAttack>=this.rate*.030&&!knownAt(q.frame)){
+        if(fastEnabled&&db(avg('p',3))>Math.max(gate+4,q.prior+(q.fast?1.6:2.2))&&q.frame-this.lastAttack>=this.rate*(q.fast ? .025 : .030)&&!knownAt(q.frame)){
           out.push({frame:q.frame,end,types:['reattack'],confidence:.73,timeBasis:'hop-estimate'});this.lastAttack=q.frame;this.anchor=null;this.obs=[];this.motion=null;
         }
       }
+      // Shorten confirmation only for comparatively tonal excitation. Preserve the old
+      // conservative parameters for rough transients so friction/taps are not promoted.
+      const rough=f.d/Math.max(f.p,1e-18),fast=rough<.25;
       if(fastEnabled&&!this.pending&&h.length>=10&&prior>gate-5&&short>gate+5&&
-         db(f.d)-db(avg('d',5,1))>10&&f.d/Math.max(f.p,1e-18)>.0005&&frame-this.lastAttack>=this.rate*.030&&!knownAt(frame)){
-        this.pending={frame,prior:db(avg('p',6,1))};
+         db(f.d)-db(avg('d',5,1))>(fast?8:10)&&rough>.0005&&frame-this.lastAttack>=this.rate*(fast ? .025 : .030)&&!knownAt(frame)){
+        this.pending={frame,prior:db(avg('p',6,1)),fast};
       }
       if(now<gate-5){this.anchor=null;this.obs=[];this.motion=null;this.pitch=null;this.status='入力待ち';continue;}
       if(!enabled||now<gate+1||end-this.lastPitch<this.rate*.015)continue;

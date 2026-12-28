@@ -1,6 +1,6 @@
 import {metroVolumeLevel, initVolumeBus, rampVolumeBus, metroClick, metroClickFrequency} from './core.js';
 import {InputFrames} from './capture.js?v=RLS3V1V11';
-import {PerformanceDetector,PROFILE_NAMES} from './performance-detector.js?v=RLS3V2V11';
+import {PerformanceDetector,PROFILE_NAMES} from './performance-detector.js?v=RLE0201V10';
 import {OperationNoise,operationEvidence,incidentalEvidence} from './operation-noise.js?v=RLE06V10';
 import {RhythmFusion,clickEvidence} from './rhythm.js?v=RLE06V10';
 export const SETTINGS_KEY='rhythm-lab-dev:settings:v1';
@@ -120,6 +120,16 @@ export class AudioEngine{
     const j=this.mic;if(!j||j.finishing)return;j.finishing=true;j.phase='stopping';this.notify();
     this.flushCandidates(j,true);const result=j.rhythm?.snapshot();if(result&&(result.accepted||result.changes||result.ambiguous||result.clicks||result.operations||!this.lastRhythm))this.lastRhythm=result;this.detachCapture(j);j.stream?.getTracks().forEach(t=>t.stop());try{j.source?.disconnect();j.an?.disconnect();}catch{}
     await this.release(j);if(this.mic===j)this.mic=null;this.setSettings(this.settings);
+  }
+  // Cheap confirmed-result view: no analyser read, snapshot sorting or history copy.
+  readRhythmLive(){
+    const j=this.mic,running=j?.phase==='running',worklet=running&&j.captureStatus==='worklet';
+    const r=worklet?j.rhythm:running?null:this.lastRhythm;
+    const d=worklet?j.detectors?.latest:null,fresh=!!(d&&j.audio.currentTime-d.endFrame/j.audio.sampleRate<=.3);
+    const events=worklet?r?.events:r?.history;
+    let last=null;for(let i=(events?.length??0)-1;i>=0;i--)if(events[i].kind==='onset'){last=events[i];break;}
+    const age=last&&running?j.audio.currentTime*1000-last.timeMs:Infinity;
+    return {running,worklet,fresh,accepted:r?.accepted??null,changes:r?.changes??null,active:fresh&&age>=-50&&age<240};
   }
   readInput(){const j=this.mic;if(j?.phase!=='running')return null;j.an.getFloatTimeDomainData(j.wave);
     let sum=0;for(const x of j.wave)sum+=x*x;

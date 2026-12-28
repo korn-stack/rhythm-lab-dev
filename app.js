@@ -1,4 +1,4 @@
-import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RLE0107V10';
+import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RLE0201V10';
 import {practiceFormat} from './core.js';
 import {PracticeSession,MODES} from './practice.js?v=RLS3V2V11';
 const $=id=>document.getElementById(id),text=(id,v)=>{if($(id).textContent!==String(v))$(id).textContent=v;};
@@ -64,13 +64,14 @@ const moveOperation=e=>{if(e.type==='pointermove'&&e.pointerType==='mouse'&&!e.b
 for(const type of (window.PointerEvent?['pointerdown','pointerup','pointercancel']:['touchstart','touchend','touchcancel']))document.addEventListener(type,operation,{capture:true,passive:true});
 document.addEventListener(window.PointerEvent?'pointermove':'touchmove',moveOperation,{capture:true,passive:true});
 let lastInput=-Infinity,lastDetail=-Infinity;function frame(t){const b=engine.beat();text('beat',b?b.beat+(b.part>1?' · '+b.part:''):'—');$('beat').classList.toggle('pulse',!!b?.pulse);text('clock',practiceFormat(clock.elapsed(),true).split('.')[0]);
+  // Present confirmed note counts on each available screen frame, without increasing
+  // expensive meter/analysis reads or changing the timing of candidate verification.
+  const live=engine.readRhythmLive(),disabled=settings.profile==='custom'&&!settings.detectorMask,active=live.active&&!disabled;
+  text('detectState',!live.running?'停止中':!live.worklet?'レベルのみ':!live.fresh?'入力待ち':disabled?'検出無効':active?'● 演奏検出':'検出中');
+  $('detectState').classList.toggle('active',active);
+  text('onsetCount',live.accepted??'—');text('changeCount',live.changes??'—');
   if(t-lastInput>=50){lastInput=t;let input=null;try{input=engine.readInput();}catch(e){void session.manualMicStop();text('status','入力停止：'+e.message);}text('level',input?input.db.toFixed(1):'—');$('meter').value=input?Math.max(-100,input.db):-100;
-    const d=input?.detect,r=input?.rhythm??(!input?engine.lastRhythm:null),event=r?.history?.filter(e=>e.kind==='onset').at(-1),recent=!!(d&&event&&input.audioMs-event.timeMs>=-50&&input.audioMs-event.timeMs<240);
-    const disabled=settings.profile==='custom'&&!settings.detectorMask;
-    const active=!!(recent&&event?.kind==='onset'&&!disabled);
-    text('detectState',!input?'停止中':input.capture!=='worklet'?'レベルのみ':!d?'入力待ち':disabled?'検出無効':active?'● 演奏検出':'検出中');
-    $('detectState').classList.toggle('active',active);
-    text('onsetCount',r?r.accepted:'—');text('changeCount',r?r.changes:'—');
+    const d=input?.detect,r=input?.rhythm??(!input?engine.lastRhythm:null);
     const ms=x=>Number.isFinite(x)?Math.round(x)+' ms':'—';
     const signed=x=>Number.isFinite(x)?(x>=0?'+':'')+Math.round(x)+' ms':'—';
     text('timingLabel',r?.mode==='guided'||r?.mode==='visual'?'拍との差（参考）':'発音間隔');
@@ -90,4 +91,4 @@ let lastInput=-Infinity,lastDetail=-Infinity;function frame(t){const b=engine.be
 if(loaded.warning?.startsWith('安定性復旧'))saveSettings(storage,settings);
 sync();text('storage',loaded.warning||'設定はこのブラウザに保存します。');requestAnimationFrame(frame);
 // One attempt on load only when explicitly opted in. No automatic retry on foreground.
-if(settings.micMode==='startup'&&!document.hidden)void engine.startMic().then(()=>{if(!engine.mic)text('status','自動起動できません。右上のマイクボタンから開始してください。');});
+if(settings.micMode==='startup'&&!document.hidden)void engine.startMic().then(()=>{if(!engine.mic)text('status','自動起動できません。画面下部のマイクボタンから開始してください。');});
