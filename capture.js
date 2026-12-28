@@ -1,6 +1,6 @@
 // Bounded, timestamped input data; no recording, storage or network.
 export class InputFrames {
-  constructor(rate,capacity=8192){this.rate=rate;this.ring=new Float32Array(capacity);this.reset();}
+  constructor(rate,capacity=Math.max(8192,Math.min(48000,Math.ceil(rate*.25)))){this.rate=rate;this.ring=new Float32Array(capacity);this.reset();}
   reset(){this.pos=0;this.size=0;this.next=null;this.latest=null;this.gaps=0;this.segment=0;}
   accept(start,buffer){
     if(!Number.isSafeInteger(start)||start<0||!(buffer instanceof Float32Array)||!buffer.length||buffer.length>this.ring.length)return false;
