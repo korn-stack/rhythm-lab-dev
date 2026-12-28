@@ -45,11 +45,11 @@ export function clickEvidence(event,frames,clicks,rate){
   let best=0;for(const c of near)best=Math.max(best,toneFraction(samples,rate,c.freq));
   return {kind:best>=.78?'click-like':best>=.30?'mixed':'none',fraction:best};
 }
-const primary=e=>e.types.some(t=>['attack','transient','weak'].includes(t));
+const primary=e=>e.types.some(t=>['attack','transient','weak','reattack','legato'].includes(t));
 export class RhythmFusion{
   constructor({originMs=null,stepMs=null,mode='free'}={}){
     this.originMs=Number.isFinite(originMs)?originMs:null;this.stepMs=Number.isFinite(stepMs)&&stepMs>0?stepMs:null;this.mode=mode;
-    this.events=[];this.intervals=[];this.deltas=[];this.accepted=0;this.changes=0;this.ambiguous=0;this.clicks=0;this.gaps=0;this.lastPrimary=null;this.segment=null;this.lastId=0;this.discontinuity=false;
+    this.events=[];this.intervals=[];this.deltas=[];this.accepted=0;this.changes=0;this.ambiguous=0;this.clicks=0;this.operations=0;this.untimed=0;this.gaps=0;this.lastPrimary=null;this.segment=null;this.lastId=0;this.discontinuity=false;
   }
   gap(){this.gaps++;this.lastPrimary=null;this.intervals=[];this.deltas=[];this.discontinuity=true;}
   ingest(event,evidence={kind:'none'}){
@@ -57,7 +57,7 @@ export class RhythmFusion{
     if(this.segment!==null&&event.segment!==this.segment&&!this.discontinuity)this.gap();this.segment=event.segment;this.discontinuity=false;
     if(event.warmup)return null;
     if(this.originMs!==null&&event.timeMs<this.originMs-15)return null;
-    const isPrimary=primary(event),kind=event.clipped?'uncertain':evidence.kind==='click-like'?'click-like':evidence.kind==='mixed'?'uncertain':isPrimary?'onset':'change';
+    const isPrimary=primary(event),kind=event.clipped?'uncertain':evidence.kind==='click-like'?'click-like':evidence.kind==='operation-like'?'operation':(['mixed','operation-mixed','incidental-mixed'].includes(evidence.kind))?'uncertain':isPrimary?'onset':'change';
     const previous=this.events.at(-1),dt=previous&&previous.segment===event.segment?event.timeMs-previous.timeMs:Infinity;
     // Only close candidates with corroborating context are merged. Distinct primary attacks
     // are never collapsed merely because they fall in the same beat or timing grid.
@@ -70,14 +70,17 @@ export class RhythmFusion{
     const result={id:event.id,timeMs:event.timeMs,types:[...event.types],segment:event.segment,kind,primary:isPrimary,delta:null};
     if(kind==='onset'){
       this.accepted++;
+      const timed=event.timeBasis!=='observation-only';
+      if(!timed){this.untimed++;this.lastPrimary=null;}
+      else{
       if(this.lastPrimary&&this.lastPrimary.segment===event.segment){const interval=event.timeMs-this.lastPrimary.timeMs;if(interval>0&&interval<=10000){this.intervals.push(interval);if(this.intervals.length>48)this.intervals.shift();}}
       this.lastPrimary=result;
       if(this.originMs!==null&&this.stepMs){
         const slot=Math.max(0,Math.round((event.timeMs-this.originMs)/this.stepMs));
         result.delta=event.timeMs-(this.originMs+slot*this.stepMs);
         this.deltas.push(result.delta);if(this.deltas.length>48)this.deltas.shift();
-      }
-    }else{if(kind==='change')this.changes++;else if(kind==='click-like')this.clicks++;else this.ambiguous++;this.lastPrimary=null;}
+      }}
+    }else{if(kind==='change')this.changes++;else if(kind==='click-like')this.clicks++;else if(kind==='operation')this.operations++;else{this.ambiguous++;this.lastPrimary=null;}}
     this.events.push(result);if(this.events.length>64)this.events.shift();return result;
   }
   snapshot(){
@@ -87,6 +90,6 @@ export class RhythmFusion{
     if(d.length&&step){const sin=d.reduce((a,x)=>a+Math.sin(2*Math.PI*x/step),0),cos=d.reduce((a,x)=>a+Math.cos(2*Math.PI*x/step),0);
       if(Math.hypot(sin,cos)/d.length>=.4){const anchor=Math.atan2(sin,cos)*step/(2*Math.PI),unwrap=x=>x-step*Math.round((x-anchor)/step),values=d.map(unwrap);offset=median(values);if(d.length>=3)spread=median(values.map(x=>Math.abs(x-offset)));}}
     const interval=median(this.intervals),intervalSpread=this.intervals.length>=3?median(this.intervals.map(x=>Math.abs(x-interval))):null;
-    return {mode:this.mode,accepted:this.accepted,changes:this.changes,ambiguous:this.ambiguous,clicks:this.clicks,gaps:this.gaps,offset,spread,interval,intervalSpread,samples:d.length,last:this.events.at(-1)??null,history:this.events.slice(-16),calibrated:false};
+    return {mode:this.mode,accepted:this.accepted,changes:this.changes,ambiguous:this.ambiguous,clicks:this.clicks,operations:this.operations,untimed:this.untimed,gaps:this.gaps,offset,spread,interval,intervalSpread,samples:d.length,last:this.events.at(-1)??null,history:this.events.slice(-16),calibrated:false};
   }
 }

@@ -1,7 +1,8 @@
 import {metroVolumeLevel, initVolumeBus, rampVolumeBus, metroClick, metroClickFrequency} from './core.js';
 import {InputFrames} from './capture.js?v=RLS3V1V11';
-import {RecoveryDetector,PROFILE_NAMES} from './recovery.js?v=RLS3V1V11';
-import {RhythmFusion,clickEvidence} from './rhythm.js?v=RLS3V1V11';
+import {PerformanceDetector,PROFILE_NAMES} from './performance-detector.js?v=RLS3V2V11';
+import {OperationNoise,operationEvidence,incidentalEvidence} from './operation-noise.js?v=RLS3V2V11';
+import {RhythmFusion,clickEvidence} from './rhythm.js?v=RLS3V2V11';
 export const SETTINGS_KEY='rhythm-lab-dev:settings:v1';
 export const DEFAULTS=Object.freeze({bpm:120,beats:4,unit:4,sub:1,sound:'clear',offVolume:1,onVolume:1,correction:100,aec:false,sensitivity:50,micMode:'needed',mode:'metro',profile:'auto',detectorMask:31,autoSensitivity:false,recoveryRevision:1});
 const integer=(v,a,b)=>Number.isInteger(v)&&v>=a&&v<=b;
@@ -55,7 +56,7 @@ export class AudioEngine{
     await this.closing;this.closing=null;this.notify();
   }
   level(){const s=this.settings;return metroVolumeLevel(s.aec?s.onVolume:s.offVolume)*(s.aec&&this.mic?.aecRequested?s.correction/100:1);}
-  setSettings(next){this.settings=validateSettings(next);this.mic?.detectors?.configure({profile:this.settings.profile,sensitivity:this.settings.sensitivity,mask:this.settings.detectorMask,autoSensitivity:this.settings.autoSensitivity});const j=this.metro;if(j?.phase==='running'&&j.volumeBus)try{rampVolumeBus(j,this.level());j.config.volume=this.settings.aec?this.settings.onVolume:this.settings.offVolume;for(const c of j.clicks??[])if(c.ms>=j.audio.currentTime*1000)c.audible=this.level()>0||(j.volumeRamp?.from>0&&c.ms<j.volumeRamp.end*1000);}catch(e){void this.stopMetro();this.onError(e.message);}this.notify();}
+  setSettings(next){this.settings=validateSettings(next);const priorSegment=this.mic?.detectors?.segment;this.mic?.detectors?.configure({profile:this.settings.profile,sensitivity:this.settings.sensitivity,mask:this.settings.detectorMask,autoSensitivity:this.settings.autoSensitivity});if(this.mic?.detectors&&this.mic.detectors.segment!==priorSegment){this.mic.pending=[];this.mic.rhythm.gap();}const j=this.metro;if(j?.phase==='running'&&j.volumeBus)try{rampVolumeBus(j,this.level());j.config.volume=this.settings.aec?this.settings.onVolume:this.settings.offVolume;for(const c of j.clicks??[])if(c.ms>=j.audio.currentTime*1000)c.audible=this.level()>0||(j.volumeRamp?.from>0&&c.ms<j.volumeRamp.end*1000);}catch(e){void this.stopMetro();this.onError(e.message);}this.notify();}
   async startMic(){
     if(this.mic||this.closing||this.fault||this.env.document?.hidden)return;
     const job=this.mic={phase:'starting',aecRequested:this.settings.aec,actual:null,stream:null,source:null,an:null,rhythm:new RhythmFusion(),lastCandidateId:0};this.lastRhythm=null;this.setSettings(this.settings);
@@ -80,24 +81,43 @@ export class AudioEngine{
       let loading=this.captureModules.get(c);if(!loading){loading=timeout(c.audioWorklet.addModule(new URL('./capture-worklet.js?v=RL02S1V12',import.meta.url)));this.captureModules.set(c,loading);}
       await loading;if(this.mic!==job||job.finishing)return;
       const node=new Node(c,'lab-capture-v1',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
-      job.capture=node;job.frames=new InputFrames(c.sampleRate);job.detectors=new RecoveryDetector(c.sampleRate,{session:++this.captureSequence,profile:this.settings.profile,sensitivity:this.settings.sensitivity,mask:this.settings.detectorMask,autoSensitivity:this.settings.autoSensitivity});
+      job.capture=node;job.operations=new OperationNoise();job.pending=[];job.fusionId=0;job.frames=new InputFrames(c.sampleRate);job.detectors=new PerformanceDetector(c.sampleRate,{session:++this.captureSequence,profile:this.settings.profile,sensitivity:this.settings.sensitivity,mask:this.settings.detectorMask,autoSensitivity:this.settings.autoSensitivity});
       node.port.onmessage=e=>{const b=e.data?.buffer;if(!(b instanceof ArrayBuffer))return;if(this.mic!==job||job.finishing||job.capture!==node)return;
         try{const a=new Float32Array(b);if(job.frames.accept(e.data.start,a)){const priorGaps=job.detectors.gaps;job.detectors.push(e.data.start,a);
-          if(job.detectors.gaps!==priorGaps)job.rhythm.gap();
-          for(const event of job.detectors.candidates)if(event.id>job.lastCandidateId){job.lastCandidateId=event.id;
-            const clicks=this.metro?.audio===job.audio?this.metro.clicks:null;
-            job.rhythm.ingest(event,clickEvidence(event,job.frames,clicks,c.sampleRate));}
+          if(job.detectors.gaps!==priorGaps){job.pending=[];job.operations.clear();job.rhythm.gap();}
+          for(const event of job.detectors.candidates)if(event.id>job.lastCandidateId){job.lastCandidateId=event.id;job.pending.push(event);}
+          job.pending.sort((a,b)=>a.frame-b.frame||a.id-b.id);this.flushCandidates(job);
         }}catch{this.detachCapture(job);this.notify();}finally{try{node.port.postMessage({recycle:b},[b]);}catch{}}};
       node.onprocessorerror=()=>{if(this.mic===job&&!job.finishing){this.detachCapture(job);this.notify();}};
       job.sink=c.createGain();job.sink.gain.setValueAtTime(0,c.currentTime);job.source.connect(node);node.connect(job.sink);job.sink.connect(c.destination);job.captureStatus='worklet';this.notify();
     }catch{if(this.mic===job&&!job.finishing){this.detachCapture(job);this.notify();}}
+  }
+  markOperation(timeStamp){
+    const j=this.mic;if(j?.phase!=='running'||!j.operations)return;
+    const perf=this.env.performance,now=perf?.now?.();
+    let stamp=Number(timeStamp);if(stamp>1e12&&Number.isFinite(perf?.timeOrigin))stamp-=perf.timeOrigin;
+    const correction=Number.isFinite(now)&&Number.isFinite(stamp)&&Math.abs(now-stamp)<250?stamp-now:0;
+    j.operations.mark(j.audio.currentTime*1000+correction);
+  }
+  flushCandidates(j,final=false){
+    if(!j.pending||!j.frames||!j.detectors)return;
+    const rate=j.audio.sampleRate,limit=j.frames.next;
+    while(j.pending.length){
+      const event=j.pending[0];if(!final&&limit<event.frame+Math.ceil(rate*.045)&&j.pending.length<64)break;
+      j.pending.shift();
+      const clicks=this.metro?.audio===j.audio?this.metro.clicks:null;
+      let e=clickEvidence(event,j.frames,clicks,rate);
+      if(e.kind==='none')e=operationEvidence(event,j.frames,j.operations,rate);
+      if(e.kind==='none')e=incidentalEvidence(event,j.frames,rate);
+      j.rhythm.ingest({...event,id:++j.fusionId},e);
+    }
   }
   detachCapture(job){const node=job.capture;if(node){try{node.port.postMessage({stop:true});node.port.onmessage=null;node.port.close?.();}catch{}try{job.source?.disconnect(node);}catch{}try{node.disconnect();}catch{}}
     try{job.sink?.disconnect();}catch{}job.capture=null;job.sink=null;job.frames=null;job.detectors=null;job.captureStatus='analyser';
   }
   async stopMic(){
     const j=this.mic;if(!j||j.finishing)return;j.finishing=true;j.phase='stopping';this.notify();
-    const result=j.rhythm?.snapshot();if(result&&(result.accepted||result.changes||result.ambiguous||result.clicks||!this.lastRhythm))this.lastRhythm=result;this.detachCapture(j);j.stream?.getTracks().forEach(t=>t.stop());try{j.source?.disconnect();j.an?.disconnect();}catch{}
+    this.flushCandidates(j,true);const result=j.rhythm?.snapshot();if(result&&(result.accepted||result.changes||result.ambiguous||result.clicks||result.operations||!this.lastRhythm))this.lastRhythm=result;this.detachCapture(j);j.stream?.getTracks().forEach(t=>t.stop());try{j.source?.disconnect();j.an?.disconnect();}catch{}
     await this.release(j);if(this.mic===j)this.mic=null;this.setSettings(this.settings);
   }
   readInput(){const j=this.mic;if(j?.phase!=='running')return null;j.an.getFloatTimeDomainData(j.wave);
@@ -108,9 +128,9 @@ export class AudioEngine{
     return {db,gate:null,frame:null,capture:j.captureStatus,detect:null,stale:true};}
   beginRhythm({mode='free',originMs=null,stepMs=null}={}){
     const j=this.mic;if(!j)return;
-    j.rhythm=new RhythmFusion({mode,originMs,stepMs});j.lastCandidateId=j.detectors?.sequence??0;this.lastRhythm=null;
+    j.pending=[];j.rhythm=new RhythmFusion({mode,originMs,stepMs});j.lastCandidateId=j.detectors?.sequence??0;this.lastRhythm=null;
   }
-  endRhythm(){const j=this.mic;if(!j)return;this.lastRhythm=j.rhythm?.snapshot()??this.lastRhythm;j.rhythm=new RhythmFusion();j.lastCandidateId=j.detectors?.sequence??0;}
+  endRhythm(){const j=this.mic;if(!j)return;this.flushCandidates(j,true);this.lastRhythm=j.rhythm?.snapshot()??this.lastRhythm;j.pending=[];j.rhythm=new RhythmFusion();j.lastCandidateId=j.detectors?.sequence??0;}
   async startMetro({sound=null,clockAudio=null}={}){
     if(this.metro||this.closing||this.fault||this.env.document?.hidden)return;
     const s=this.settings,job=this.metro={phase:'starting',config:{...s,sound:sound??s.sound,step:60/s.bpm/s.sub,volume:s.aec?s.onVolume:s.offVolume,accents:Array.from({length:s.beats},(_,i)=>i===0?2:1)},nodes:new Set(),clicks:[],next:0,finishing:false,timer:null};this.notify();

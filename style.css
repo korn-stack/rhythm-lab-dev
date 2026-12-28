@@ -3,3 +3,11 @@
 .head-actions{display:flex;gap:6px;align-items:center}header{gap:6px}header p{font-size:11px}header h1{font-size:23px}.head-actions button{font-size:12px;padding:6px 8px;white-space:nowrap;min-height:44px}.head-actions #micQuick[data-active="true"]{color:var(--accent);border-color:var(--accent)}.modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 0 14px}.modes button{font-size:14px;min-height:44px;padding:8px 4px}.modes button[aria-pressed="true"]{background:#34495c;border-color:var(--accent);color:var(--accent);font-weight:700}button,select,input[type=number]{min-height:44px}select,input[type=number]{font-size:16px}details{margin-top:12px}summary{cursor:pointer;font-size:13px;color:#b8c7d9;padding:8px 0}input[type=range]{min-height:24px}#settings select{max-width:100%}section{scroll-margin-top:10px}#metroControls[hidden]{display:none}
 
 .detect{display:block;padding:9px 12px;margin-top:8px;border:1px solid var(--line);border-radius:8px;color:#b8c7d9;font-size:14px;background:#111b27;min-height:39px}.detect.active{background:#25493c;color:#c5f5df;border-color:var(--accent)}
+/* RLS3-V2: fixed layout in live view; detailed text stays out of the way. */
+#level{display:inline-block;min-width:5.4ch;text-align:right;font-variant-numeric:tabular-nums}#inputState{height:1.5em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.detect{height:42px;display:grid;place-items:center;text-align:center;white-space:nowrap;overflow:hidden}
+.inputMetrics{display:grid;grid-template-columns:1fr 1fr 1.35fr;gap:6px;margin-top:8px;text-align:center}
+.inputMetrics>div{min-width:0;height:62px;display:flex;flex-direction:column;justify-content:center;background:#131e2d;border-radius:7px;padding:4px}
+.inputMetrics small{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#b8c7d9}
+.inputMetrics output{font-size:19px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#inputDetails p{min-height:2.9em;max-height:4.5em;overflow:auto;overflow-wrap:anywhere}#inputDetails summary{min-height:44px}

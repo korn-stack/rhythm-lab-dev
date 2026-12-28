@@ -1,6 +1,6 @@
-import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RLS3V1V11';
+import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RLS3V2V11';
 import {practiceFormat} from './core.js';
-import {PracticeSession,MODES} from './practice.js?v=RLS3V1V11';
+import {PracticeSession,MODES} from './practice.js?v=RLS3V2V11';
 const $=id=>document.getElementById(id),text=(id,v)=>{if($(id).textContent!==String(v))$(id).textContent=v;};
 let storage;try{storage=window.localStorage;}catch{}
 const loaded=loadSettings(storage);let settings=loaded.settings;
@@ -9,7 +9,7 @@ const engine=new AudioEngine({onChange:()=>{render();session?.reconcile();},onEr
 session=new PracticeSession(engine,{onChange:render,onStatus:m=>text('status',m)});
 engine.settings=settings;
 const featureIds={featAttack:1,featTransient:2,featChange:4,featWeak:8,featLow:16};
-const causeNames={attack:'立ち上がり',transient:'打撃・短音',change:'構造変化',weak:'弱音','low-change':'低音変化','pitch-change':'音程変化（補助）'};
+const causeNames={attack:'立ち上がり',transient:'打撃・短音',change:'構造変化',weak:'弱音','low-change':'低音変化','pitch-change':'音程変化（補助）',reattack:'連続発音',legato:'音程による発音'};
 const modes={modeMetro:'metro',modeVisual:'visual',modeGuided:'guided',modeFree:'free'};
 function volumeKey(){return settings.aec?'onVolume':'offVolume';}
 function render(){
@@ -55,28 +55,32 @@ $('settingsToggle').onclick=()=>{const hidden=!$('settings').hidden;$('settings'
 $('clockStart').onclick=()=>clock.start();$('clockPause').onclick=()=>clock.pause();$('clockReset').onclick=()=>clock.reset();
 function stopHidden(){void session.stop();void engine.stopAll();clock.pause();}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopHidden();});window.addEventListener('pagehide',stopHidden);
-let lastInput=-Infinity;function frame(t){const b=engine.beat();text('beat',b?b.beat+(b.part>1?' · '+b.part:''):'—');$('beat').classList.toggle('pulse',!!b?.pulse);text('clock',practiceFormat(clock.elapsed(),true).split('.')[0]);
-  if(t-lastInput>=100){lastInput=t;let input=null;try{input=engine.readInput();}catch(e){void session.manualMicStop();text('status','入力停止：'+e.message);}text('level',input?input.db.toFixed(1):'—');$('meter').value=input?Math.max(-100,input.db):-100;
+// Passive capture records only timestamps; never interferes with the interaction.
+let lastMove=-Infinity;
+const operation=e=>engine.markOperation(e.timeStamp);
+const moveOperation=e=>{if(e.type==='pointermove'&&e.pointerType==='mouse'&&!e.buttons)return;const now=performance.now();if(now-lastMove>=65){lastMove=now;operation(e);}};
+for(const type of (window.PointerEvent?['pointerdown','pointerup','pointercancel']:['touchstart','touchend','touchcancel']))document.addEventListener(type,operation,{capture:true,passive:true});
+document.addEventListener(window.PointerEvent?'pointermove':'touchmove',moveOperation,{capture:true,passive:true});
+let lastInput=-Infinity,lastDetail=-Infinity;function frame(t){const b=engine.beat();text('beat',b?b.beat+(b.part>1?' · '+b.part:''):'—');$('beat').classList.toggle('pulse',!!b?.pulse);text('clock',practiceFormat(clock.elapsed(),true).split('.')[0]);
+  if(t-lastInput>=50){lastInput=t;let input=null;try{input=engine.readInput();}catch(e){void session.manualMicStop();text('status','入力停止：'+e.message);}text('level',input?input.db.toFixed(1):'—');$('meter').value=input?Math.max(-100,input.db):-100;
     const d=input?.detect,r=input?.rhythm??(!input?engine.lastRhythm:null),event=r?.last,recent=!!(d&&event&&input.audioMs-event.timeMs>=-50&&input.audioMs-event.timeMs<240);
     const disabled=settings.profile==='custom'&&!settings.detectorMask;
-    const total=r?'発音 '+r.accepted+' ／ 変化候補 '+r.changes:'';
-    text('detectState',!input?(r?'停止 · '+total:'検出：停止中'):input.capture!=='worklet'?'入力レベルのみ（精密検出不可）':!d?'検出：データ待ち':disabled?'検出：無効':d.warmup?'環境音を確認中…':(recent?(event.kind==='onset'?'● 発音 ':event.kind==='change'?'◇ 変化 ':event.kind==='click-like'?'クリック候補 ':'判別保留 '):'')+total);
-    $('detectState').classList.toggle('active',recent&&event?.kind==='onset'&&!disabled);
+    const active=!!(recent&&event?.kind==='onset'&&!disabled);
+    text('detectState',!input?'停止中':input.capture!=='worklet'?'レベルのみ':!d?'入力待ち':disabled?'検出無効':active?'● 演奏検出':'検出中');
+    $('detectState').classList.toggle('active',active);
+    text('onsetCount',r?r.accepted:'—');text('changeCount',r?r.changes:'—');
     const ms=x=>Number.isFinite(x)?Math.round(x)+' ms':'—';
     const signed=x=>Number.isFinite(x)?(x>=0?'+':'')+Math.round(x)+' ms':'—';
-    let summary='練習を開始すると検出結果を表示します。';
-    if(input&&(!d||disabled))summary='評価保留（入力データ・設定を確認）';
-    else if(d?.warmup)summary='約0.25秒の環境音確認中。最初は静かにしてください。';
-    else if(r){
-      summary=r.mode==='guided'||r.mode==='visual'?'拍との差（遅延未補正） '+signed(r.offset)+' ／ ばらつき '+ms(r.spread):'発音間隔 '+ms(r.interval)+' ／ ばらつき '+ms(r.intervalSpread);
-      if(r.ambiguous||r.clicks||r.gaps)summary+=' ・判別保留 '+(r.ambiguous+r.clicks)+(r.gaps?' ・区間切替 '+r.gaps:'');
-    }
-    text('rhythmSummary',summary);
+    text('timingLabel',r?.mode==='guided'||r?.mode==='visual'?'拍との差（参考）':'発音間隔');
+    text('timingValue',r?(r.mode==='guided'||r.mode==='visual'?signed(r.offset):ms(r.interval)):'—');
+    if(t-lastDetail>=250&&$('inputDetails').open){lastDetail=t;
     const candidate=d?.last;
     text('candidateDetail',d?('検出しきい値 '+d.gate.toFixed(1)+' dBFS ／ 環境音 '+(Number.isFinite(d.noiseFloor)?d.noiseFloor.toFixed(1)+' dBFS':'未確定')+' ／ 実効感度 '+(Number.isFinite(d.effectiveSensitivity)?Math.round(d.effectiveSensitivity)+'%':'未確認')+' ／ 音程補助 '+(d.pitchStatus??'未確認')+(candidate?' ／ 直近候補：'+candidate.types.map(k=>causeNames[k]||k).join('・'):'')+(d.clip?' ／ 入力過大':'')+(d.gaps?' ／ 入力欠損 '+d.gaps+'回':'')):'');
+    text('rhythmSummary',r?'ばらつき '+ms(r.mode==='guided'||r.mode==='visual'?r.spread:r.intervalSpread)+' ／ 判別保留 '+(r.ambiguous+r.clicks)+' ／ 操作音 '+(r.operations??0)+' ／ 時刻保留 '+(r.untimed??0)+' ／ 欠損 '+r.gaps:'測定前');
     const info=engine.mic?.inputInfo;text('inputInfo',info?'入力：'+(info.label||'機器名未確認')+' ／ '+info.sampleRate+' Hz ／ 出力経路・実機遅延未確認':'');
-    const label={onset:'発音',change:'変化候補',uncertain:'判別保留','click-like':'クリック候補'};
+    const label={onset:'発音',change:'変化候補',uncertain:'判別保留','click-like':'クリック候補',operation:'操作音'};
     text('historyDetail',r?.history?.length?'直近：'+r.history.slice(-8).map(x=>label[x.kind]+(x.delta!==null?' '+signed(x.delta):'')).join(' ／ '):'');
+    }
     if(input?.capture==='worklet')text('captureState',input.stale?'連続分析：データ待ち':d?.gaps?'連続分析：AudioWorklet・入力欠損あり':'連続分析：AudioWorklet（発音統合）');
   }
   requestAnimationFrame(frame);
