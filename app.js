@@ -1,4 +1,4 @@
-import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RLS3V2V11';
+import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RLE06V10';
 import {practiceFormat} from './core.js';
 import {PracticeSession,MODES} from './practice.js?v=RLS3V2V11';
 const $=id=>document.getElementById(id),text=(id,v)=>{if($(id).textContent!==String(v))$(id).textContent=v;};
@@ -63,7 +63,7 @@ for(const type of (window.PointerEvent?['pointerdown','pointerup','pointercancel
 document.addEventListener(window.PointerEvent?'pointermove':'touchmove',moveOperation,{capture:true,passive:true});
 let lastInput=-Infinity,lastDetail=-Infinity;function frame(t){const b=engine.beat();text('beat',b?b.beat+(b.part>1?' · '+b.part:''):'—');$('beat').classList.toggle('pulse',!!b?.pulse);text('clock',practiceFormat(clock.elapsed(),true).split('.')[0]);
   if(t-lastInput>=50){lastInput=t;let input=null;try{input=engine.readInput();}catch(e){void session.manualMicStop();text('status','入力停止：'+e.message);}text('level',input?input.db.toFixed(1):'—');$('meter').value=input?Math.max(-100,input.db):-100;
-    const d=input?.detect,r=input?.rhythm??(!input?engine.lastRhythm:null),event=r?.last,recent=!!(d&&event&&input.audioMs-event.timeMs>=-50&&input.audioMs-event.timeMs<240);
+    const d=input?.detect,r=input?.rhythm??(!input?engine.lastRhythm:null),event=r?.history?.filter(e=>e.kind==='onset').at(-1),recent=!!(d&&event&&input.audioMs-event.timeMs>=-50&&input.audioMs-event.timeMs<240);
     const disabled=settings.profile==='custom'&&!settings.detectorMask;
     const active=!!(recent&&event?.kind==='onset'&&!disabled);
     text('detectState',!input?'停止中':input.capture!=='worklet'?'レベルのみ':!d?'入力待ち':disabled?'検出無効':active?'● 演奏検出':'検出中');
@@ -74,12 +74,12 @@ let lastInput=-Infinity,lastDetail=-Infinity;function frame(t){const b=engine.be
     text('timingLabel',r?.mode==='guided'||r?.mode==='visual'?'拍との差（参考）':'発音間隔');
     text('timingValue',r?(r.mode==='guided'||r.mode==='visual'?signed(r.offset):ms(r.interval)):'—');
     if(t-lastDetail>=250&&$('inputDetails').open){lastDetail=t;
-    const candidate=d?.last;
+    const candidate=r?.history?.filter(x=>x.kind==='onset'||x.kind==='change').at(-1);
     text('candidateDetail',d?('検出しきい値 '+d.gate.toFixed(1)+' dBFS ／ 環境音 '+(Number.isFinite(d.noiseFloor)?d.noiseFloor.toFixed(1)+' dBFS':'未確定')+' ／ 実効感度 '+(Number.isFinite(d.effectiveSensitivity)?Math.round(d.effectiveSensitivity)+'%':'未確認')+' ／ 音程補助 '+(d.pitchStatus??'未確認')+(candidate?' ／ 直近候補：'+candidate.types.map(k=>causeNames[k]||k).join('・'):'')+(d.clip?' ／ 入力過大':'')+(d.gaps?' ／ 入力欠損 '+d.gaps+'回':'')):'');
-    text('rhythmSummary',r?'ばらつき '+ms(r.mode==='guided'||r.mode==='visual'?r.spread:r.intervalSpread)+' ／ 判別保留 '+(r.ambiguous+r.clicks)+' ／ 操作音 '+(r.operations??0)+' ／ 時刻保留 '+(r.untimed??0)+' ／ 欠損 '+r.gaps:'測定前');
+    text('rhythmSummary',r?'ばらつき '+ms(r.mode==='guided'||r.mode==='visual'?r.spread:r.intervalSpread)+' ／ 時刻保留 '+(r.untimed??0)+' ／ 欠損 '+r.gaps:'測定前');
     const info=engine.mic?.inputInfo;text('inputInfo',info?'入力：'+(info.label||'機器名未確認')+' ／ '+info.sampleRate+' Hz ／ 出力経路・実機遅延未確認':'');
-    const label={onset:'発音',change:'変化候補',uncertain:'判別保留','click-like':'クリック候補',operation:'操作音'};
-    text('historyDetail',r?.history?.length?'直近：'+r.history.slice(-8).map(x=>label[x.kind]+(x.delta!==null?' '+signed(x.delta):'')).join(' ／ '):'');
+    const label={onset:'発音',change:'変化候補'},visibleHistory=r?.history?.filter(x=>x.kind in label).slice(-8)??[];
+    text('historyDetail',visibleHistory.length?'直近：'+visibleHistory.map(x=>label[x.kind]+(x.delta!==null?' '+signed(x.delta):'')).join(' ／ '):'');
     }
     if(input?.capture==='worklet')text('captureState',input.stale?'連続分析：データ待ち':d?.gaps?'連続分析：AudioWorklet・入力欠損あり':'連続分析：AudioWorklet（発音統合）');
   }

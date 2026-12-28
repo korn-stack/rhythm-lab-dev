@@ -13,7 +13,7 @@ function run(fn,{seconds=2,profile='bass',sensitivity=25,ops=[],rate=48000,packe
   const opts={profile,sensitivity,mask},d=new PerformanceDetector(rate,opts),old=new RecoveryDetector(rate,opts),f=new RhythmFusion({originMs:0,stepMs:125,mode:'guided'}),b=new RhythmFusion(),frames=new InputFrames(rate),touch=new OperationNoise();
   for(const t of ops)touch.mark(t);
   let last=0,oldLast=0,id=0,pending=[],events=[];
-  function flush(final=false){pending.sort((a,b)=>a.frame-b.frame||a.id-b.id);while(pending.length&&(final||frames.next>=pending[0].frame+rate*.045)){const e=pending.shift();let v=operationEvidence(e,frames,touch,rate);if(v.kind==='none')v=incidentalEvidence(e,frames,rate);f.ingest({...e,id:++id},v);events.push({e,v});}}
+  function flush(final=false){pending.sort((a,b)=>a.frame-b.frame||a.id-b.id);while(pending.length&&(final||frames.next>=pending[0].frame+rate*.045)){const e=pending.shift();let v=operationEvidence(e,frames,touch,rate);if(v.kind==='none')v=incidentalEvidence(e,frames,rate,profile);f.ingest({...e,id:++id},v);events.push({e,v});}}
   for(let i=0;i<seconds*rate;i+=packet){
     const a=Float32Array.from({length:Math.min(packet,Math.round(seconds*rate)-i)},(_,j)=>fn((i+j)/rate,i+j));assert(frames.accept(i,a));assert(d.push(i,a));old.push(i,a);
     for(const e of d.candidates)if(e.id>last){last=e.id;pending.push(e);}
@@ -37,10 +37,27 @@ check('touch-only impulse does not count; identical unmarked percussive note sti
 check('touch plus independently sustained bass remains detected',()=>{const x=run((t,i)=>tap(t,i)+(t>=.5&&t<1?tone(55,t-.5,.08):0),{ops:[500]});assert.equal(x.f.accepted,1);});
 check('multiple touches during silence; no blanket suppression of later play',()=>{const x=run((t,i)=>tap(t,i,.4)+tap(t,i,.65)+tap(t,i,.9)+(t>=1.2?tone(55,t-1.2):0),{ops:[400,650,900]});assert.equal(x.f.accepted,1);assert(x.f.operations+x.f.ambiguous>=3);});
 check('secondary rough burst in existing sustain classified as uncertain',()=>{const r=new InputFrames(rate);let a=Float32Array.from({length:5760},(_,i)=>tone(55,i/rate,.025)+(i>=2400&&i<2640?.3*noise(i):0));r.accept(0,a);const q=incidentalEvidence({frame:2400,types:['transient']},r,rate);assert.equal(q.kind,'incidental-mixed');});
+check('RL-E06: mixed rough burst remains a candidate; drums and separate tonal attack preserved',()=>{
+ const r=new InputFrames(rate);const f=2400;
+ const a=Float32Array.from({length:5760},(_,i)=>tone(55,i/rate,.025)+(i>=f&&i<f+240?.3*noise(i):0));r.accept(0,a);
+ const e={frame:f,timeMs:50,types:['attack','transient']};
+ assert.equal(incidentalEvidence(e,r,rate,'bass').kind,'incidental-mixed');
+ assert.equal(incidentalEvidence(e,r,rate,'auto').kind,'incidental-mixed');
+ assert.equal(incidentalEvidence(e,r,rate,'drums').kind,'none');
+ assert.equal(incidentalEvidence({...e,types:['attack','transient','reattack']},r,rate,'bass').kind,'none');
+ const o=new OperationNoise();o.mark(50);assert.equal(operationEvidence(e,r,o,rate).kind,'operation-like');
+ const b=new InputFrames(rate);b.accept(0,Float32Array.from({length:5760},(_,i)=>tone(55,i/rate,.025)+(i>=f?tone(110,i/rate,.18):0)));
+ assert.equal(operationEvidence(e,b,o,rate).kind,'none');assert.equal(incidentalEvidence(e,b,rate,'bass').kind,'none');
+});
+check('RL-E06: retained candidate reasons and timing, bounded history, no UI noise counts',()=>{
+ const f=new RhythmFusion();for(let i=1;i<=80;i++)f.ingest({id:i,timeMs:30*i,types:['attack'],segment:0,producer:'stable',timeBasis:'hop-estimate'},i%2?{kind:'operation-like'}:{kind:'incidental-mixed'});
+ const r=f.snapshot();assert.equal(r.accepted,0);assert.equal(r.operations,40);assert.equal(r.ambiguous,40);assert.equal(r.candidateHistory.length,64);assert.equal(r.candidateHistory[0].id,17);assert.equal(r.candidateHistory.at(-1).evidence.kind,'incidental-mixed');assert.equal(r.candidateHistory.at(-1).timeBasis,'hop-estimate');
+ const app=fs.readFileSync('app.js','utf8');assert(!app.includes('r.ambiguous'));assert(!app.includes('r.operations'));assert(app.includes("const label={onset:'発音',change:'変化候補'}"));
+});
 check('change candidate and excluded operation do not break unrelated onset interval',()=>{const f=new RhythmFusion();for(const [id,time,types,e] of [[1,100,['attack'],{}],[2,160,['pitch-change'],{}],[3,175,['attack'],{kind:'operation-like'}],[4,225,['attack'],{}]])f.ingest({id,timeMs:time,types,segment:0},e);assert.equal(f.accepted,2);assert.equal(f.snapshot().interval,125);});
 check('custom disabled, alternate rates, bounded history and recovery fallback',()=>{assert.equal(run(t=>tone(110,t),{profile:'custom',mask:0}).f.accepted,0);for(const rate of [44100,96000])assert.equal(run(t=>t<.2?0:tone(55,t),{rate}).f.accepted,1);const d=new PerformanceDetector(rate,{sensitivity:25});d.fast.push=()=>{throw Error('test');};assert(d.push(0,Float32Array.from({length:960},(_,i)=>tone(55,i/rate))));assert(d.fault);assert(d.candidates.some(e=>e.producer==='stable'));assert(d.candidates.length<=64);});
 check('settings and gap reset; bounded operation timestamps',()=>{const d=new PerformanceDetector(rate,{sensitivity:25});d.push(0,new Float32Array(960));d.push(2000,new Float32Array(960));assert.equal(d.gaps,1);d.configure({sensitivity:25,autoSensitivity:false,profile:'bass'});assert.equal(d.stable.sensitivity,25);assert.equal(DEFAULTS.autoSensitivity,false);const o=new OperationNoise();for(let i=0;i<100;i++)o.mark(i);assert.equal(o.times.length,48);o.clear();assert(!o.near(90));});
-check('DOM IDs unique and present; fixed layout and passive touch listeners',()=>{const html=fs.readFileSync('index.html','utf8'),app=fs.readFileSync('app.js','utf8'),css=fs.readFileSync('style.css','utf8'),ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);assert.equal(ids.length,new Set(ids).size);for(const m of app.matchAll(/\$\('([^']+)'\)/g))assert(ids.includes(m[1]),m[1]);assert(html.includes('RLS3-V2 Ver.1.1'));assert(css.includes('.inputMetrics>div'));assert(app.includes('capture:true,passive:true'));});
+check('DOM IDs unique and present; fixed layout and passive touch listeners',()=>{const html=fs.readFileSync('index.html','utf8'),app=fs.readFileSync('app.js','utf8'),css=fs.readFileSync('style.css','utf8'),ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);assert.equal(ids.length,new Set(ids).size);for(const m of app.matchAll(/\$\('([^']+)'\)/g))assert(ids.includes(m[1]),m[1]);assert(html.includes('RL-E06 Ver.1.0'));assert(css.includes('.inputMetrics>div'));assert(app.includes('capture:true,passive:true'));});
 // Exercise the production audio integration, timestamp conversion and pending evidence.
 {
  let node,now=1000;class Node{constructor(){node=this;this.port={postMessage(){},close(){}};}connect(){}disconnect(){}}

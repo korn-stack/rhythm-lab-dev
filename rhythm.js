@@ -49,7 +49,7 @@ const primary=e=>e.types.some(t=>['attack','transient','weak','reattack','legato
 export class RhythmFusion{
   constructor({originMs=null,stepMs=null,mode='free'}={}){
     this.originMs=Number.isFinite(originMs)?originMs:null;this.stepMs=Number.isFinite(stepMs)&&stepMs>0?stepMs:null;this.mode=mode;
-    this.events=[];this.intervals=[];this.deltas=[];this.accepted=0;this.changes=0;this.ambiguous=0;this.clicks=0;this.operations=0;this.untimed=0;this.gaps=0;this.lastPrimary=null;this.segment=null;this.lastId=0;this.discontinuity=false;
+    this.events=[];this.candidateHistory=[];this.intervals=[];this.deltas=[];this.accepted=0;this.changes=0;this.ambiguous=0;this.clicks=0;this.operations=0;this.untimed=0;this.gaps=0;this.lastPrimary=null;this.segment=null;this.lastId=0;this.discontinuity=false;
   }
   gap(){this.gaps++;this.lastPrimary=null;this.intervals=[];this.deltas=[];this.discontinuity=true;}
   ingest(event,evidence={kind:'none'}){
@@ -58,6 +58,9 @@ export class RhythmFusion{
     if(event.warmup)return null;
     if(this.originMs!==null&&event.timeMs<this.originMs-15)return null;
     const isPrimary=primary(event),kind=event.clipped?'uncertain':evidence.kind==='click-like'?'click-like':evidence.kind==='operation-like'?'operation':(['mixed','operation-mixed','incidental-mixed'].includes(evidence.kind))?'uncertain':isPrimary?'onset':'change';
+    // Keep bounded candidate metadata separately from fused rhythm results, even when merged.
+    this.candidateHistory.push({id:event.id,timeMs:event.timeMs,types:[...event.types],segment:event.segment,producer:event.producer??null,timeBasis:event.timeBasis??null,clipped:!!event.clipped,kind,evidence:{...evidence}});
+    if(this.candidateHistory.length>64)this.candidateHistory.shift();
     const previous=this.events.at(-1),dt=previous&&previous.segment===event.segment?event.timeMs-previous.timeMs:Infinity;
     // Only close candidates with corroborating context are merged. Distinct primary attacks
     // are never collapsed merely because they fall in the same beat or timing grid.
@@ -90,6 +93,6 @@ export class RhythmFusion{
     if(d.length&&step){const sin=d.reduce((a,x)=>a+Math.sin(2*Math.PI*x/step),0),cos=d.reduce((a,x)=>a+Math.cos(2*Math.PI*x/step),0);
       if(Math.hypot(sin,cos)/d.length>=.4){const anchor=Math.atan2(sin,cos)*step/(2*Math.PI),unwrap=x=>x-step*Math.round((x-anchor)/step),values=d.map(unwrap);offset=median(values);if(d.length>=3)spread=median(values.map(x=>Math.abs(x-offset)));}}
     const interval=median(this.intervals),intervalSpread=this.intervals.length>=3?median(this.intervals.map(x=>Math.abs(x-interval))):null;
-    return {mode:this.mode,accepted:this.accepted,changes:this.changes,ambiguous:this.ambiguous,clicks:this.clicks,operations:this.operations,untimed:this.untimed,gaps:this.gaps,offset,spread,interval,intervalSpread,samples:d.length,last:this.events.at(-1)??null,history:this.events.slice(-16),calibrated:false};
+    return {mode:this.mode,accepted:this.accepted,changes:this.changes,ambiguous:this.ambiguous,clicks:this.clicks,operations:this.operations,untimed:this.untimed,gaps:this.gaps,offset,spread,interval,intervalSpread,samples:d.length,last:this.events.at(-1)??null,history:this.events.slice(-16),candidateHistory:this.candidateHistory.slice(),calibrated:false};
   }
 }

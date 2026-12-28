@@ -1,8 +1,8 @@
 import {metroVolumeLevel, initVolumeBus, rampVolumeBus, metroClick, metroClickFrequency} from './core.js';
 import {InputFrames} from './capture.js?v=RLS3V1V11';
 import {PerformanceDetector,PROFILE_NAMES} from './performance-detector.js?v=RLS3V2V11';
-import {OperationNoise,operationEvidence,incidentalEvidence} from './operation-noise.js?v=RLS3V2V11';
-import {RhythmFusion,clickEvidence} from './rhythm.js?v=RLS3V2V11';
+import {OperationNoise,operationEvidence,incidentalEvidence} from './operation-noise.js?v=RLE06V10';
+import {RhythmFusion,clickEvidence} from './rhythm.js?v=RLE06V10';
 export const SETTINGS_KEY='rhythm-lab-dev:settings:v1';
 export const DEFAULTS=Object.freeze({bpm:120,beats:4,unit:4,sub:1,sound:'clear',offVolume:1,onVolume:1,correction:100,aec:false,sensitivity:50,micMode:'needed',mode:'metro',profile:'auto',detectorMask:31,autoSensitivity:false,recoveryRevision:1});
 const integer=(v,a,b)=>Number.isInteger(v)&&v>=a&&v<=b;
@@ -108,7 +108,7 @@ export class AudioEngine{
       const clicks=this.metro?.audio===j.audio?this.metro.clicks:null;
       let e=clickEvidence(event,j.frames,clicks,rate);
       if(e.kind==='none')e=operationEvidence(event,j.frames,j.operations,rate);
-      if(e.kind==='none')e=incidentalEvidence(event,j.frames,rate);
+      if(e.kind==='none')e=incidentalEvidence(event,j.frames,rate,this.settings.profile);
       j.rhythm.ingest({...event,id:++j.fusionId},e);
     }
   }
