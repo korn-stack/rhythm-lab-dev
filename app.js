@@ -12,25 +12,26 @@ const modes={modeMetro:'metro',modeVisual:'visual',modeGuided:'guided',modeFree:
 function volumeKey(){return settings.aec?'onVolume':'offVolume';}
 function render(){
   const m=engine.metro,j=engine.mic,busy=session.phase!=='idle',locked=!!(m||j||engine.closing||engine.fault||busy);
+  const micStartBlocked=busy&&!(session.phase==='running'&&session.run?.mode==='metro');
   for(const [id,mode] of Object.entries(modes)){$(id).disabled=busy||!!m;$(id).setAttribute('aria-pressed',String(settings.mode===mode));}
   $('metroControls').hidden=settings.mode==='free';
   for(const id of ['bpm','minus','plus','beats','unit','sub','sound'])$(id).disabled=busy||!!m;
-  $('sound').disabled=busy||!!m||settings.mode==='visual';
+  $('sound').disabled=busy||!!m||settings.mode==='visual';$('silentOption').disabled=settings.mode==='guided';
   $('aec').disabled=locked;$('micMode').disabled=locked;
   $('metroStart').disabled=busy||!!m||!!engine.closing||engine.fault||!!(j&&j.phase!=='running');
   $('metroStop').disabled=!busy||session.phase==='stopping';
-  $('micStart').disabled=!!j||!!engine.closing||engine.fault||busy;
+  $('micStart').disabled=!!j||!!engine.closing||engine.fault||micStartBlocked;
   $('micStop').disabled=!j||j.finishing;
-  $('micQuick').disabled=j?!!j.finishing:!!engine.closing||engine.fault||busy;
+  $('micQuick').disabled=j?!!j.finishing:!!engine.closing||engine.fault||micStartBlocked;
   $('micQuick').dataset.active=String(j?.phase==='running');
-  text('micQuick',j?.phase==='starting'?'マイク許可待ち':j?.phase==='running'?'マイク ON':j?.phase==='stopping'?'停止中':'マイク OFF');
+  text('micQuick',j?.phase==='starting'?'マイク許可待ち':j?.phase==='running'?'マイク ON':j?.phase==='stopping'?'停止中':'マイク OFF');$('micQuick').setAttribute('aria-label',$('micQuick').textContent+'・切り替え');
   $('volume').disabled=m?.phase==='starting'||m?.phase==='stopping';
   $('correction').disabled=!settings.aec;
   text('aecActual',j?'要求 '+(j.aecRequested?'ON':'OFF')+' ／ 実際 '+(j.actual===true?'ON':j.actual===false?'OFF':j.actual??'未確認'):'次回マイク開始時：'+(settings.aec?'ON':'OFF'));
   text('inputState',j?.phase==='starting'?'マイク許可待ち':j?.phase==='running'?'入力確認中・採点なし':j?.phase==='stopping'?'停止処理中':'入力確認のみ・採点なし');
   text('captureState',j?.phase==='running'?(j.captureStatus==='worklet'?'連続分析：AudioWorklet（採点未接続）':'入力レベル確認：Analyser（精密測定なし）'):'未起動');
 }
-function sync(){for(const id of ['bpm','beats','unit','sub','sound','correction','sensitivity','micMode'])$(id).value=settings[id];$('aec').checked=settings.aec;$('volume').value=settings[volumeKey()];for(const id of ['volume','correction','sensitivity'])text(id+'Value',$(id).value+'%');render();}
+function sync(){for(const id of ['bpm','beats','unit','sub','sound','correction','sensitivity','micMode'])$(id).value=settings[id];if(settings.mode==='guided'&&settings.sound==='visual')$('sound').value='clear';$('aec').checked=settings.aec;$('volume').value=settings[volumeKey()];for(const id of ['volume','correction','sensitivity'])text(id+'Value',$(id).value+'%');render();}
 function update(patch){settings=validateSettings({...settings,...patch});engine.setSettings(settings);sync();text('storage',saveSettings(storage,settings)?'設定を保存しました。':'保存できません。今回のみ有効です。');}
 for(const id of ['bpm','beats','unit','sub','sound'])$(id).addEventListener('change',()=>update({[id]:id==='sound'?$(id).value:Number($(id).value)}));
 for(const [id,d] of [['minus',-1],['plus',1]])$(id).onclick=()=>update({bpm:Math.max(20,Math.min(300,settings.bpm+d))});
