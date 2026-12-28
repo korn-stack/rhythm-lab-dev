@@ -1,6 +1,6 @@
-import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RL02S2V12';
+import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RL02S3V12';
 import {practiceFormat} from './core.js';
-import {PracticeSession,MODES} from './practice.js?v=RL02S1V12';
+import {PracticeSession,MODES} from './practice.js?v=RL02S3V12';
 const $=id=>document.getElementById(id),text=(id,v)=>{if($(id).textContent!==String(v))$(id).textContent=v;};
 let storage;try{storage=window.localStorage;}catch{}
 const loaded=loadSettings(storage);let settings=loaded.settings;
@@ -30,12 +30,12 @@ function render(){
   $('volume').disabled=m?.phase==='starting'||m?.phase==='stopping';
   $('correction').disabled=!settings.aec;
   text('aecActual',j?'要求 '+(j.aecRequested?'ON':'OFF')+' ／ 実際 '+(j.actual===true?'ON':j.actual===false?'OFF':j.actual??'未確認'):'次回マイク開始時：'+(settings.aec?'ON':'OFF'));
-  text('inputState',j?.phase==='starting'?'マイク許可待ち':j?.phase==='running'?'入力確認中・採点なし':j?.phase==='stopping'?'停止処理中':'入力確認のみ・採点なし');
+  text('inputState',j?.phase==='starting'?'マイク許可待ち':j?.phase==='running'?'入力確認・発音検出中':j?.phase==='stopping'?'停止処理中':'入力確認・発音検出');
   const state=x=>x===true?'ON':x===false?'OFF':'未確認';
   text('processingState',j?.phase==='running'?'ノイズ抑制 '+state(j.processing?.noiseSuppression)+' ／ 自動ゲイン '+state(j.processing?.autoGainControl):'');
-  text('captureState',j?.phase==='running'?(j.captureStatus==='worklet'?'連続分析：AudioWorklet（候補のみ）':'入力レベル確認：Analyser（精密測定なし）'):'未起動');
+  text('captureState',j?.phase==='running'?(j.captureStatus==='worklet'?'連続分析：AudioWorklet（発音統合）':'入力レベル確認：Analyser（精密測定なし）'):'未起動');
 }
-function sync(){for(const id of ['bpm','beats','unit','sub','sound','correction','sensitivity','micMode','profile'])$(id).value=settings[id];if(settings.mode==='guided'&&settings.sound==='visual')$('sound').value='clear';$('aec').checked=settings.aec;$('customFeatures').hidden=settings.profile!=='custom';for(const [id,bit] of Object.entries(featureIds))$(id).checked=!!(settings.detectorMask&bit);$('volume').value=settings[volumeKey()];for(const id of ['volume','correction','sensitivity'])text(id+'Value',$(id).value+'%');render();}
+function sync(){for(const id of ['bpm','beats','unit','sub','sound','correction','sensitivity','micMode','profile'])$(id).value=settings[id];if(settings.mode==='guided'&&settings.sound==='visual')$('sound').value='clear';$('aec').checked=settings.aec;$('autoSensitivity').checked=settings.autoSensitivity;$('customFeatures').hidden=settings.profile!=='custom';for(const [id,bit] of Object.entries(featureIds))$(id).checked=!!(settings.detectorMask&bit);$('volume').value=settings[volumeKey()];for(const id of ['volume','correction','sensitivity'])text(id+'Value',$(id).value+'%');render();}
 function update(patch){settings=validateSettings({...settings,...patch});engine.setSettings(settings);sync();text('storage',saveSettings(storage,settings)?'設定を保存しました。':'保存できません。今回のみ有効です。');}
 for(const id of ['bpm','beats','unit','sub','sound'])$(id).addEventListener('change',()=>update({[id]:id==='sound'?$(id).value:Number($(id).value)}));
 for(const [id,d] of [['minus',-1],['plus',1]])$(id).onclick=()=>update({bpm:Math.max(20,Math.min(300,settings.bpm+d))});
@@ -47,6 +47,7 @@ $('micQuick').onclick=()=>{if(engine.mic)void session.manualMicStop().then(()=>t
 $('micMode').onchange=()=>update({micMode:$('micMode').value});
 $('profile').onchange=()=>update({profile:$('profile').value});
 for(const [id,bit] of Object.entries(featureIds))$(id).onchange=()=>update({detectorMask:$(id).checked?settings.detectorMask|bit:settings.detectorMask&~bit});
+$('autoSensitivity').onchange=()=>update({autoSensitivity:$('autoSensitivity').checked});
 $('aec').onchange=()=>update({aec:$('aec').checked});
 $('volume').oninput=()=>update({[volumeKey()]:Number($('volume').value)});
 for(const id of ['correction','sensitivity'])$(id).oninput=()=>update({[id]:Number($(id).value)});
@@ -56,12 +57,27 @@ function stopHidden(){void session.stop();void engine.stopAll();clock.pause();}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopHidden();});window.addEventListener('pagehide',stopHidden);
 let lastInput=-Infinity;function frame(t){const b=engine.beat();text('beat',b?b.beat+(b.part>1?' · '+b.part:''):'—');$('beat').classList.toggle('pulse',!!b?.pulse);text('clock',practiceFormat(clock.elapsed(),true).split('.')[0]);
   if(t-lastInput>=100){lastInput=t;let input=null;try{input=engine.readInput();}catch(e){void session.manualMicStop();text('status','入力停止：'+e.message);}text('level',input?input.db.toFixed(1):'—');$('meter').value=input?Math.max(-100,input.db):-100;
-    const d=input?.detect, candidate=d?.last, recent=!!candidate&&input.audioMs-candidate.timeMs>=-50&&input.audioMs-candidate.timeMs<240;
+    const d=input?.detect,r=input?.rhythm??(!input?engine.lastRhythm:null),event=r?.last,recent=!!(d&&event&&input.audioMs-event.timeMs>=-50&&input.audioMs-event.timeMs<240);
     const disabled=settings.profile==='custom'&&!settings.detectorMask;
-    text('detectState',!input?'検出：停止中':input.capture!=='worklet'?'入力レベルのみ（精密検出不可）':!d?'検出：準備中・データ待ち':disabled?'検出：無効':recent?'● 発音候補を検出':'検出：入力待ち');
-    $('detectState').classList.toggle('active',recent&&!disabled);
-    text('candidateDetail',d?(candidate?'直近の候補：'+candidate.types.map(k=>causeNames[k]||k).join('・'):'まだ候補なし')+(d.clip?' ／ 入力過大':'')+(d.gaps?' ／ 入力欠損 '+d.gaps+'回':''):'');
-    if(input?.capture==='worklet')text('captureState',input.stale?'連続分析：データ待ち':d?.gaps?'連続分析：AudioWorklet・入力欠損あり（採点なし）':'連続分析：AudioWorklet（候補のみ）');
+    const total=r?'発音 '+r.accepted+' ／ 変化候補 '+r.changes:'';
+    text('detectState',!input?(r?'停止 · '+total:'検出：停止中'):input.capture!=='worklet'?'入力レベルのみ（精密検出不可）':!d?'検出：データ待ち':disabled?'検出：無効':d.warmup?'環境音を確認中…':(recent?(event.kind==='onset'?'● 発音 ':event.kind==='change'?'◇ 変化 ':event.kind==='click-like'?'クリック候補 ':'判別保留 '):'')+total);
+    $('detectState').classList.toggle('active',recent&&event?.kind==='onset'&&!disabled);
+    const ms=x=>Number.isFinite(x)?Math.round(x)+' ms':'—';
+    const signed=x=>Number.isFinite(x)?(x>=0?'+':'')+Math.round(x)+' ms':'—';
+    let summary='練習を開始すると検出結果を表示します。';
+    if(input&&(!d||disabled))summary='評価保留（入力データ・設定を確認）';
+    else if(d?.warmup)summary='約0.25秒の環境音確認中。最初は静かにしてください。';
+    else if(r){
+      summary=r.mode==='guided'||r.mode==='visual'?'拍との差（遅延未補正） '+signed(r.offset)+' ／ ばらつき '+ms(r.spread):'発音間隔 '+ms(r.interval)+' ／ ばらつき '+ms(r.intervalSpread);
+      if(r.ambiguous||r.clicks||r.gaps)summary+=' ・判別保留 '+(r.ambiguous+r.clicks)+(r.gaps?' ・区間切替 '+r.gaps:'');
+    }
+    text('rhythmSummary',summary);
+    const candidate=d?.last;
+    text('candidateDetail',d?('検出しきい値 '+d.gate.toFixed(1)+' dBFS ／ 環境音 '+(Number.isFinite(d.noiseFloor)?d.noiseFloor.toFixed(1)+' dBFS':'未確定')+(candidate?' ／ 直近候補：'+candidate.types.map(k=>causeNames[k]||k).join('・'):'')+(d.clip?' ／ 入力過大':'')+(d.gaps?' ／ 入力欠損 '+d.gaps+'回':'')):'');
+    const info=engine.mic?.inputInfo;text('inputInfo',info?'入力：'+(info.label||'機器名未確認')+' ／ '+info.sampleRate+' Hz ／ 出力経路・実機遅延未確認':'');
+    const label={onset:'発音',change:'変化候補',uncertain:'判別保留','click-like':'クリック候補'};
+    text('historyDetail',r?.history?.length?'直近：'+r.history.slice(-8).map(x=>label[x.kind]+(x.delta!==null?' '+signed(x.delta):'')).join(' ／ '):'');
+    if(input?.capture==='worklet')text('captureState',input.stale?'連続分析：データ待ち':d?.gaps?'連続分析：AudioWorklet・入力欠損あり':'連続分析：AudioWorklet（発音統合）');
   }
   requestAnimationFrame(frame);
 }

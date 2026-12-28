@@ -2,6 +2,7 @@
 export class InputFrames {
   constructor(rate,capacity=Math.max(8192,Math.min(48000,Math.ceil(rate*.25)))){this.rate=rate;this.ring=new Float32Array(capacity);this.reset();}
   reset(){this.pos=0;this.size=0;this.next=null;this.latest=null;this.gaps=0;this.segment=0;}
+  range(start,end){if(this.next===null||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<this.next-this.size||end>this.next||end<=start)return null;return Float32Array.from({length:end-start},(_,i)=>this.ring[(this.pos-(this.next-start-i)+this.ring.length)%this.ring.length]);}
   accept(start,buffer){
     if(!Number.isSafeInteger(start)||start<0||!(buffer instanceof Float32Array)||!buffer.length||buffer.length>this.ring.length)return false;
     if(this.next!==null&&start!==this.next){if(start<this.next)return false;this.size=0;this.pos=0;this.segment++;this.gaps++;}
