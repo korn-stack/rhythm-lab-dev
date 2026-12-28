@@ -59,7 +59,7 @@ export class AudioEngine{
   setSettings(next){this.settings=validateSettings(next);const priorSegment=this.mic?.detectors?.segment;this.mic?.detectors?.configure({profile:this.settings.profile,sensitivity:this.settings.sensitivity,mask:this.settings.detectorMask,autoSensitivity:this.settings.autoSensitivity});if(this.mic?.detectors&&this.mic.detectors.segment!==priorSegment){this.mic.pending=[];this.mic.rhythm.gap();}const j=this.metro;if(j?.phase==='running'&&j.volumeBus)try{rampVolumeBus(j,this.level());j.config.volume=this.settings.aec?this.settings.onVolume:this.settings.offVolume;for(const c of j.clicks??[])if(c.ms>=j.audio.currentTime*1000)c.audible=this.level()>0||(j.volumeRamp?.from>0&&c.ms<j.volumeRamp.end*1000);}catch(e){void this.stopMetro();this.onError(e.message);}this.notify();}
   async startMic(){
     if(this.mic||this.closing||this.fault||this.env.document?.hidden)return;
-    const job=this.mic={phase:'starting',aecRequested:this.settings.aec,actual:null,stream:null,source:null,an:null,rhythm:new RhythmFusion(),lastCandidateId:0};this.lastRhythm=null;this.setSettings(this.settings);
+    const job=this.mic={phase:'starting',aecRequested:this.settings.aec,actual:null,stream:null,source:null,an:null,rhythm:new RhythmFusion(),lastCandidateId:0,resetFrame:null};this.lastRhythm=null;this.setSettings(this.settings);
     try{
       if(!this.env.isSecureContext||!this.env.navigator.mediaDevices?.getUserMedia)throw Error('マイクにはHTTPSが必要です。');
       await this.acquire(job);if(this.mic!==job||job.finishing)return;
@@ -85,7 +85,7 @@ export class AudioEngine{
       node.port.onmessage=e=>{const b=e.data?.buffer;if(!(b instanceof ArrayBuffer))return;if(this.mic!==job||job.finishing||job.capture!==node)return;
         try{const a=new Float32Array(b);if(job.frames.accept(e.data.start,a)){const priorGaps=job.detectors.gaps;job.detectors.push(e.data.start,a);
           if(job.detectors.gaps!==priorGaps){job.pending=[];job.operations.clear();job.rhythm.gap();}
-          for(const event of job.detectors.candidates)if(event.id>job.lastCandidateId){job.lastCandidateId=event.id;job.pending.push(event);}
+          for(const event of job.detectors.candidates)if(event.id>job.lastCandidateId){job.lastCandidateId=event.id;if(job.resetFrame===null||event.frame>=job.resetFrame)job.pending.push(event);}
           job.pending.sort((a,b)=>a.frame-b.frame||a.id-b.id);this.flushCandidates(job);
         }}catch{this.detachCapture(job);this.notify();}finally{try{node.port.postMessage({recycle:b},[b]);}catch{}}};
       node.onprocessorerror=()=>{if(this.mic===job&&!job.finishing){this.detachCapture(job);this.notify();}};
@@ -105,6 +105,7 @@ export class AudioEngine{
     while(j.pending.length){
       const event=j.pending[0];if(!final&&limit<event.frame+Math.ceil(rate*.045)&&j.pending.length<64)break;
       j.pending.shift();
+      if(j.resetFrame!=null&&event.frame<j.resetFrame)continue;
       const clicks=this.metro?.audio===j.audio?this.metro.clicks:null;
       let e=clickEvidence(event,j.frames,clicks,rate);
       if(e.kind==='none')e=operationEvidence(event,j.frames,j.operations,rate);
@@ -126,6 +127,22 @@ export class AudioEngine{
     const latest=j.detectors?.latest;const fresh=latest&&j.audio.currentTime-latest.endFrame/j.audio.sampleRate<=.3;
     if(j.captureStatus==='worklet')return {db,gate:latest?.gate??null,frame:j.frames?.latest??null,capture:j.captureStatus,detect:fresh?latest:null,stale:!fresh,audioMs:j.audio.currentTime*1000,rhythm:j.rhythm?.snapshot()??null};
     return {db,gate:null,frame:null,capture:j.captureStatus,detect:null,stale:true};}
+  canResetRhythm(){const j=this.mic;return j?j.phase==='running'&&j.captureStatus==='worklet'&&!j.finishing:!!this.lastRhythm;}
+  resetRhythm(){
+    if(!this.canResetRhythm())return false;
+    const j=this.mic;
+    if(j){
+      const {mode,originMs,stepMs}=j.rhythm;
+      // Only reset measurement aggregation. Keep audio, detector continuity, grid and touch evidence.
+      // Exclude pre-reset packets/candidates still travelling from the Worklet.
+      j.resetFrame=Math.max(j.frames?.next??0,Math.ceil(j.audio.currentTime*j.audio.sampleRate));
+      j.pending=[];j.lastCandidateId=j.detectors?.sequence??0;
+      j.rhythm=new RhythmFusion({mode,originMs,stepMs});this.lastRhythm=null;
+    }else{
+      this.lastRhythm=new RhythmFusion({mode:this.lastRhythm.mode}).snapshot();
+    }
+    this.notify();return true;
+  }
   beginRhythm({mode='free',originMs=null,stepMs=null}={}){
     const j=this.mic;if(!j)return;
     j.pending=[];j.rhythm=new RhythmFusion({mode,originMs,stepMs});j.lastCandidateId=j.detectors?.sequence??0;this.lastRhythm=null;

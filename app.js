@@ -1,4 +1,4 @@
-import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RLE06V10';
+import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RLE0107V10';
 import {practiceFormat} from './core.js';
 import {PracticeSession,MODES} from './practice.js?v=RLS3V2V11';
 const $=id=>document.getElementById(id),text=(id,v)=>{if($(id).textContent!==String(v))$(id).textContent=v;};
@@ -24,6 +24,7 @@ function render(){
   $('metroStop').disabled=!busy||session.phase==='stopping';
   $('micStart').disabled=!!j||!!engine.closing||engine.fault||micStartBlocked;
   $('micStop').disabled=!j||j.finishing;
+  $('rhythmReset').disabled=session.phase==='starting'||session.phase==='stopping'||!engine.canResetRhythm();
   $('micQuick').disabled=j?!!j.finishing:!!engine.closing||engine.fault||micStartBlocked;
   $('micQuick').dataset.active=String(j?.phase==='running');
   text('micQuick',j?.phase==='starting'?'マイク許可待ち':j?.phase==='running'?'マイク ON':j?.phase==='stopping'?'停止中':'マイク OFF');$('micQuick').setAttribute('aria-label',$('micQuick').textContent+'・切り替え');
@@ -52,6 +53,7 @@ $('aec').onchange=()=>update({aec:$('aec').checked});
 $('volume').oninput=()=>update({[volumeKey()]:Number($('volume').value)});
 for(const id of ['correction','sensitivity'])$(id).oninput=()=>update({[id]:Number($(id).value)});
 $('settingsToggle').onclick=()=>{const hidden=!$('settings').hidden;$('settings').hidden=hidden;$('settingsToggle').setAttribute('aria-expanded',String(!hidden));};
+$('rhythmReset').onclick=()=>{if(engine.resetRhythm()){lastInput=-Infinity;lastDetail=-Infinity;}};
 $('clockStart').onclick=()=>clock.start();$('clockPause').onclick=()=>clock.pause();$('clockReset').onclick=()=>clock.reset();
 function stopHidden(){void session.stop();void engine.stopAll();clock.pause();}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopHidden();});window.addEventListener('pagehide',stopHidden);
