@@ -57,7 +57,19 @@ check('RL-E06: retained candidate reasons and timing, bounded history, no UI noi
 check('change candidate and excluded operation do not break unrelated onset interval',()=>{const f=new RhythmFusion();for(const [id,time,types,e] of [[1,100,['attack'],{}],[2,160,['pitch-change'],{}],[3,175,['attack'],{kind:'operation-like'}],[4,225,['attack'],{}]])f.ingest({id,timeMs:time,types,segment:0},e);assert.equal(f.accepted,2);assert.equal(f.snapshot().interval,125);});
 check('custom disabled, alternate rates, bounded history and recovery fallback',()=>{assert.equal(run(t=>tone(110,t),{profile:'custom',mask:0}).f.accepted,0);for(const rate of [44100,96000])assert.equal(run(t=>t<.2?0:tone(55,t),{rate}).f.accepted,1);const d=new PerformanceDetector(rate,{sensitivity:25});d.fast.push=()=>{throw Error('test');};assert(d.push(0,Float32Array.from({length:960},(_,i)=>tone(55,i/rate))));assert(d.fault);assert(d.candidates.some(e=>e.producer==='stable'));assert(d.candidates.length<=64);});
 check('settings and gap reset; bounded operation timestamps',()=>{const d=new PerformanceDetector(rate,{sensitivity:25});d.push(0,new Float32Array(960));d.push(2000,new Float32Array(960));assert.equal(d.gaps,1);d.configure({sensitivity:25,autoSensitivity:false,profile:'bass'});assert.equal(d.stable.sensitivity,25);assert.equal(DEFAULTS.autoSensitivity,false);const o=new OperationNoise();for(let i=0;i<100;i++)o.mark(i);assert.equal(o.times.length,48);o.clear();assert(!o.near(90));});
-check('DOM IDs unique and present; fixed layout and passive touch listeners',()=>{const html=fs.readFileSync('index.html','utf8'),app=fs.readFileSync('app.js','utf8'),css=fs.readFileSync('style.css','utf8'),ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);assert.equal(ids.length,new Set(ids).size);for(const m of app.matchAll(/\$\('([^']+)'\)/g))assert(ids.includes(m[1]),m[1]);assert(html.includes('RL-E01/E07 Ver.1.0'));assert(css.includes('.inputMetrics>div'));assert(app.includes('capture:true,passive:true'));});
+check('DOM IDs unique and present; fixed layout and passive touch listeners',()=>{const html=fs.readFileSync('index.html','utf8'),app=fs.readFileSync('app.js','utf8'),css=fs.readFileSync('style.css','utf8'),ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);assert.equal(ids.length,new Set(ids).size);for(const m of app.matchAll(/\$\('([^']+)'\)/g))assert(ids.includes(m[1]),m[1]);assert(html.includes('RL-E05-01 Ver.1.0'));assert(css.includes('.inputMetrics>div'));assert(app.includes('capture:true,passive:true'));});
+check('RL-E05-01 fixed mic dock reserves bottom space and keeps original toggle',()=>{
+ const html=fs.readFileSync('index.html','utf8'),css=fs.readFileSync('style.css','utf8'),app=fs.readFileSync('app.js','utf8');
+ assert.match(html,/<footer class="mic-dock"[^>]*>.*id="micQuick".*<\/footer>/);
+ assert.equal((html.match(/id="micQuick"/g)||[]).length,1);
+ assert(!html.slice(html.indexOf('<header>'),html.indexOf('</header>')).includes('micQuick'));
+ assert.match(css,/\.mic-dock\{position:fixed;[^}]*bottom:0/);
+ assert.match(css,/padding-bottom:calc\(40px \+ var\(--mic-dock-height\) \+ env\(safe-area-inset-bottom,0px\)\)/);
+ assert.match(css,/#micQuick\{[^}]*height:52px/);
+ assert(css.includes('#micQuick[data-active="true"]'));assert(html.includes('aria-pressed="false"'));
+ assert(app.includes("setAttribute('aria-pressed',String(j?.phase==='running'))"));
+ assert(app.includes("if(engine.mic)void session.manualMicStop().then(()=>text('status','マイクを停止しました。'));else void engine.startMic();"));
+});
 // Exercise the production audio integration, timestamp conversion and pending evidence.
 {
  let node,now=1000;class Node{constructor(){node=this;this.port={postMessage(){},close(){}};}connect(){}disconnect(){}}

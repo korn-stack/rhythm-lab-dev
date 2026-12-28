@@ -26,8 +26,8 @@ function render(){
   $('micStop').disabled=!j||j.finishing;
   $('rhythmReset').disabled=session.phase==='starting'||session.phase==='stopping'||!engine.canResetRhythm();
   $('micQuick').disabled=j?!!j.finishing:!!engine.closing||engine.fault||micStartBlocked;
-  $('micQuick').dataset.active=String(j?.phase==='running');
-  text('micQuick',j?.phase==='starting'?'マイク許可待ち':j?.phase==='running'?'マイク ON':j?.phase==='stopping'?'停止中':'マイク OFF');$('micQuick').setAttribute('aria-label',$('micQuick').textContent+'・切り替え');
+  $('micQuick').dataset.active=String(j?.phase==='running');$('micQuick').setAttribute('aria-pressed',String(j?.phase==='running'));
+  text('micQuick',j?.phase==='starting'?'マイク許可待ち':j?.phase==='running'?'マイク ON':j?.phase==='stopping'?'停止中':'マイク OFF');
   $('volume').disabled=m?.phase==='starting'||m?.phase==='stopping';
   $('correction').disabled=!settings.aec;
   text('aecActual',j?'要求 '+(j.aecRequested?'ON':'OFF')+' ／ 実際 '+(j.actual===true?'ON':j.actual===false?'OFF':j.actual??'未確認'):'次回マイク開始時：'+(settings.aec?'ON':'OFF'));
