@@ -1,6 +1,7 @@
 import {metroVolumeLevel, initVolumeBus, rampVolumeBus, metroClick, rhythmSignal, rhythmDetector, rhythmThreshold, rhythmObserveNoise} from './core.js';
+import {InputFrames} from './capture.js?v=RL02S1V12';
 export const SETTINGS_KEY='rhythm-lab-dev:settings:v1';
-export const DEFAULTS=Object.freeze({bpm:120,beats:4,unit:4,sub:1,sound:'clear',offVolume:1,onVolume:1,correction:100,aec:false,sensitivity:50});
+export const DEFAULTS=Object.freeze({bpm:120,beats:4,unit:4,sub:1,sound:'clear',offVolume:1,onVolume:1,correction:100,aec:false,sensitivity:50,micMode:'needed',mode:'metro'});
 const integer=(v,a,b)=>Number.isInteger(v)&&v>=a&&v<=b;
 export function validateSettings(raw){
   const d={...DEFAULTS};
@@ -10,6 +11,8 @@ export function validateSettings(raw){
   if([1,2,3,4].includes(raw.sub))d.sub=raw.sub;
   if(['click','wood','beep','clear','visual'].includes(raw.sound))d.sound=raw.sound;
   if(typeof raw.aec==='boolean')d.aec=raw.aec;
+  if(['needed','startup','manual'].includes(raw.micMode))d.micMode=raw.micMode;
+  if(['metro','visual','guided','free'].includes(raw.mode))d.mode=raw.mode;
   return d;
 }
 export function loadSettings(storage){try{const raw=JSON.parse(storage.getItem(SETTINGS_KEY));return {settings:validateSettings(raw?.version===1?raw.settings:null),warning:raw&&raw.version!==1?'設定形式が不明。初期値を使用。':''};}catch{return {settings:{...DEFAULTS},warning:'設定を読み込めません。初期値を使用。'};}}
@@ -17,7 +20,7 @@ export function saveSettings(storage,settings){try{storage.setItem(SETTINGS_KEY,
 const timeout=(promise,ms=5000)=>{let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('音声処理タイムアウト')),ms);})]).finally(()=>clearTimeout(timer));};
 export class AudioEngine{
   constructor({env=globalThis,onChange=()=>{},onError=()=>{}}={}){
-    this.env=env;this.onChange=onChange;this.onError=onError;this.group=null;this.mic=null;this.metro=null;this.closing=null;this.fault=false;this.settings={...DEFAULTS};
+    this.env=env;this.onChange=onChange;this.onError=onError;this.group=null;this.mic=null;this.metro=null;this.closing=null;this.fault=false;this.settings={...DEFAULTS};this.captureModules=new WeakMap();
   }
   notify(){this.onChange();}
   route(type){try{if(this.env.navigator.audioSession)this.env.navigator.audioSession.type=type;}catch{}}
@@ -44,7 +47,7 @@ export class AudioEngine{
   level(){const s=this.settings;return metroVolumeLevel(s.aec?s.onVolume:s.offVolume)*(s.aec&&this.mic?.aecRequested?s.correction/100:1);}
   setSettings(next){this.settings=validateSettings(next);const j=this.metro;if(j?.phase==='running'&&j.volumeBus)try{rampVolumeBus(j,this.level());j.config.volume=this.settings.aec?this.settings.onVolume:this.settings.offVolume;}catch(e){void this.stopMetro();this.onError(e.message);}this.notify();}
   async startMic(){
-    if(this.mic||this.closing||this.fault)return;
+    if(this.mic||this.closing||this.fault||this.env.document?.hidden)return;
     const job=this.mic={phase:'starting',aecRequested:this.settings.aec,actual:null,stream:null,source:null,an:null,det:rhythmDetector()};this.setSettings(this.settings);
     try{
       if(!this.env.isSecureContext||!this.env.navigator.mediaDevices?.getUserMedia)throw Error('マイクにはHTTPSが必要です。');
@@ -58,12 +61,28 @@ export class AudioEngine{
       job.wave=new Float32Array(job.an.fftSize);
       try{job.actual=stream.getAudioTracks()[0]?.getSettings?.().echoCancellation??null;}catch{}
       stream.getAudioTracks().forEach(t=>t.addEventListener?.('ended',()=>{if(this.mic===job)void this.stopMic();}));
-      job.phase='running';this.setSettings(this.settings);
+      job.phase='running';job.captureStatus='analyser';this.setSettings(this.settings);void this.attachCapture(job);
     }catch(e){if(this.mic===job){await this.stopMic();this.onError('マイク開始不可：'+e.message);}}
+  }
+  async attachCapture(job){
+    const c=job.audio,Node=this.env.AudioWorkletNode;if(!Node||!c.audioWorklet?.addModule)return;
+    try{
+      let loading=this.captureModules.get(c);if(!loading){loading=timeout(c.audioWorklet.addModule(new URL('./capture-worklet.js?v=RL02S1V12',import.meta.url)));this.captureModules.set(c,loading);}
+      await loading;if(this.mic!==job||job.finishing)return;
+      const node=new Node(c,'lab-capture-v1',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
+      job.capture=node;job.frames=new InputFrames(c.sampleRate);
+      node.port.onmessage=e=>{const b=e.data?.buffer;if(!(b instanceof ArrayBuffer))return;if(this.mic!==job||job.finishing||job.capture!==node)return;
+        try{job.frames.accept(e.data.start,new Float32Array(b));}finally{try{node.port.postMessage({recycle:b},[b]);}catch{}}};
+      node.onprocessorerror=()=>{if(this.mic===job&&!job.finishing){this.detachCapture(job);this.notify();}};
+      job.sink=c.createGain();job.sink.gain.setValueAtTime(0,c.currentTime);job.source.connect(node);node.connect(job.sink);job.sink.connect(c.destination);job.captureStatus='worklet';this.notify();
+    }catch{if(this.mic===job&&!job.finishing){this.detachCapture(job);this.notify();}}
+  }
+  detachCapture(job){const node=job.capture;if(node){try{node.port.postMessage({stop:true});node.port.onmessage=null;node.port.close?.();}catch{}try{job.source?.disconnect(node);}catch{}try{node.disconnect();}catch{}}
+    try{job.sink?.disconnect();}catch{}job.capture=null;job.sink=null;job.frames=null;job.captureStatus='analyser';
   }
   async stopMic(){
     const j=this.mic;if(!j||j.finishing)return;j.finishing=true;j.phase='stopping';this.notify();
-    j.stream?.getTracks().forEach(t=>t.stop());try{j.source?.disconnect();j.an?.disconnect();}catch{}
+    this.detachCapture(j);j.stream?.getTracks().forEach(t=>t.stop());try{j.source?.disconnect();j.an?.disconnect();}catch{}
     await this.release(j);if(this.mic===j)this.mic=null;this.setSettings(this.settings);
   }
   readInput(){const j=this.mic;if(j?.phase!=='running')return null;j.an.getFloatTimeDomainData(j.wave);
@@ -71,12 +90,12 @@ export class AudioEngine{
     const db=20*Math.log10(Math.max(1e-9,Math.sqrt(sum/j.wave.length)));
     const gate=rhythmThreshold(j.det,this.settings.sensitivity);
     const signal=rhythmSignal(j.wave,j.audio.sampleRate,200,12000,gate,gate-7,0,.55-.0027*this.settings.sensitivity);
-    rhythmObserveNoise(j.det,signal);return {db,gate,tonal:signal.tonal&&signal.db>=gate,frequency:signal.frequency};}
-  async startMetro(){
-    if(this.metro||this.closing||this.fault)return;
-    const s=this.settings,job=this.metro={phase:'starting',config:{...s,step:60/s.bpm/s.sub,volume:s.aec?s.onVolume:s.offVolume,accents:Array.from({length:s.beats},(_,i)=>i===0?2:1)},nodes:new Set(),next:0,finishing:false,timer:null};this.notify();
+    rhythmObserveNoise(j.det,signal);return {db,gate,tonal:signal.tonal&&signal.db>=gate,frequency:signal.frequency,frame:j.frames?.latest??null,capture:j.captureStatus};}
+  async startMetro({sound=null,clockAudio=null}={}){
+    if(this.metro||this.closing||this.fault||this.env.document?.hidden)return;
+    const s=this.settings,job=this.metro={phase:'starting',config:{...s,sound:sound??s.sound,step:60/s.bpm/s.sub,volume:s.aec?s.onVolume:s.offVolume,accents:Array.from({length:s.beats},(_,i)=>i===0?2:1)},nodes:new Set(),next:0,finishing:false,timer:null};this.notify();
     try{
-      if(job.config.sound==='visual'){job.origin=this.env.performance.now()/1000;job.phase='running';this.notify();return;}
+      if(job.config.sound==='visual'){job.clockAudio=clockAudio;job.origin=clockAudio?clockAudio.currentTime+.12:this.env.performance.now()/1000;job.phase='running';this.notify();return;}
       await this.acquire(job);if(this.metro!==job||job.finishing)return;
       if(job.audio.state!=='running')throw Error('音声処理が中断されています。');
       initVolumeBus(job,this.level());job.origin=job.audio.currentTime+.12;job.phase='running';this.notify();this.pump(job);
@@ -90,7 +109,7 @@ export class AudioEngine{
       job.timer=setTimeout(()=>this.pump(job),25);
     }catch(e){void this.stopMetro();this.onError(e.message);}
   }
-  beat(){const j=this.metro;if(j?.phase!=='running')return null;const now=j.audio?j.audio.currentTime:this.env.performance.now()/1000,elapsed=now-j.origin;if(elapsed<0)return null;let i=Math.floor(elapsed/j.config.step);return {beat:Math.floor(i/j.config.sub)%j.config.beats+1,part:i%j.config.sub+1,pulse:elapsed-i*j.config.step<Math.min(.09,j.config.step/2)};}
+  beat(){const j=this.metro;if(j?.phase!=='running')return null;const now=(j.audio||j.clockAudio)?(j.audio||j.clockAudio).currentTime:this.env.performance.now()/1000,elapsed=now-j.origin;if(elapsed<0)return null;let i=Math.floor(elapsed/j.config.step);return {beat:Math.floor(i/j.config.sub)%j.config.beats+1,part:i%j.config.sub+1,pulse:elapsed-i*j.config.step<Math.min(.09,j.config.step/2)};}
   async stopMetro(){const j=this.metro;if(!j||j.finishing)return;j.finishing=true;j.phase='stopping';clearTimeout(j.timer);this.notify();
     for(const node of j.nodes){try{node.osc.onended=null;node.osc.stop();}catch{}try{node.osc.disconnect();node.gain.disconnect();}catch{}}
     j.nodes.clear();try{j.volumeBus?.disconnect();}catch{}await this.release(j);if(this.metro===j)this.metro=null;this.notify();
