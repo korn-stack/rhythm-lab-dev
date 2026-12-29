@@ -1,4 +1,4 @@
-import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RLE0201V10';
+import {AudioEngine,PracticeClock,loadSettings,saveSettings,validateSettings} from './audio.js?v=RLE0202V10';
 import {practiceFormat} from './core.js';
 import {PracticeSession,MODES} from './practice.js?v=RLS3V2V11';
 const $=id=>document.getElementById(id),text=(id,v)=>{if($(id).textContent!==String(v))$(id).textContent=v;};

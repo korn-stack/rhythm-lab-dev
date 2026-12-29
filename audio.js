@@ -1,6 +1,6 @@
 import {metroVolumeLevel, initVolumeBus, rampVolumeBus, metroClick, metroClickFrequency} from './core.js';
 import {InputFrames} from './capture.js?v=RLS3V1V11';
-import {PerformanceDetector,PROFILE_NAMES} from './performance-detector.js?v=RLE0201V10';
+import {PerformanceDetector,PROFILE_NAMES} from './performance-detector.js?v=RLE0202V10';
 import {OperationNoise,operationEvidence,incidentalEvidence} from './operation-noise.js?v=RLE06V10';
 import {RhythmFusion,clickEvidence} from './rhythm.js?v=RLE06V10';
 export const SETTINGS_KEY='rhythm-lab-dev:settings:v1';

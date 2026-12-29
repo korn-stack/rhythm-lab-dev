@@ -7,8 +7,8 @@ const db=x=>10*Math.log10(Math.max(1e-18,x));
 const primary=e=>e.types.some(t=>['attack','transient','weak','reattack','legato'].includes(t));
 const harmonicSwap=d=>[1,Math.log2(3),2].some(x=>Math.abs(Math.abs(d)-x)<.07);
 class FastEvidence{
-  constructor(rate){this.rate=rate;this.hop=Math.round(rate*.005);this.dec=Math.max(1,Math.round(rate/4000));this.lr=rate/this.dec;this.ring=new Float32Array(Math.ceil(this.lr*.16));this.lp=Math.exp(-2*Math.PI*Math.min(1300,this.lr*.32)/rate);this.reset();}
-  reset(){this.pos=this.size=this.n=this.sum=this.f1=this.f2=this.low=this.last=0;this.nh=this.energy=this.diff=this.bass=0;this.history=[];this.anchor=null;this.obs=[];this.lastPitch=-Infinity;this.lastAttack=-Infinity;this.lastChange=-Infinity;this.motion=null;this.pitch=null;this.pending=null;this.status='待機';}
+  constructor(rate){this.rate=rate;this.hop=Math.round(rate*.005);this.dec=Math.max(1,Math.round(rate/4000));this.lr=rate/this.dec;this.ring=new Float32Array(Math.ceil(this.lr*.16));this.bandLo=Math.exp(-2*Math.PI*450/rate);this.bandHi=Math.exp(-2*Math.PI*2200/rate);this.lp=Math.exp(-2*Math.PI*Math.min(1300,this.lr*.32)/rate);this.reset();}
+  reset(){this.pos=this.size=this.n=this.sum=this.f1=this.f2=this.low=this.last=0;this.nh=this.energy=this.diff=this.bass=0;this.bandL=this.bandH=this.bandEnergy=0;this.weakPending=null;this.history=[];this.anchor=null;this.obs=[];this.lastPitch=-Infinity;this.lastAttack=-Infinity;this.lastChange=-Infinity;this.motion=null;this.pitch=null;this.pending=null;this.status='待機';}
   window(ms){const n=Math.min(this.size,Math.round(this.lr*ms/1000));return Float32Array.from({length:n},(_,i)=>this.ring[(this.pos-n+i+this.ring.length)%this.ring.length]);}
   estimate(){
     // Short windows first for higher notes; longer only when necessary for low bass.
@@ -23,16 +23,17 @@ class FastEvidence{
     if(this.size>=this.lr*.078)return periodEstimate(this.window(78),this.lr,30,1000);
     return null;
   }
-  push(start,a,gate,enabled,fastEnabled,known=[]){
+  push(start,a,gate,enabled,fastEnabled,known=[],weakEnabled=false){
     const out=[];const knownAt=f=>known.some(e=>primary(e)&&Math.abs(e.frame-f)<=this.rate*.023);
     for(let i=0;i<a.length;i++){
       const x=Number.isFinite(a[i])?clamp(a[i],-1,1):0;
       this.f1=this.lp*this.f1+(1-this.lp)*x;this.f2=this.lp*this.f2+(1-this.lp)*this.f1;
       this.sum+=this.f2;if(++this.n===this.dec){this.ring[this.pos]=this.sum/this.n;this.pos=(this.pos+1)%this.ring.length;this.size=Math.min(this.size+1,this.ring.length);this.n=this.sum=0;}
+      this.bandL=this.bandLo*this.bandL+(1-this.bandLo)*x;this.bandH=this.bandHi*this.bandH+(1-this.bandHi)*x;this.bandEnergy+=(this.bandH-this.bandL)**2;
       this.low+=.035*(x-this.low);this.energy+=x*x;this.bass+=this.low*this.low;this.diff+=(x-this.last)**2;this.last=x;
       if(++this.nh<this.hop)continue;
-      const end=start+i+1,frame=end-this.hop,f={end,p:this.energy/this.nh,b:this.bass/this.nh,d:this.diff/this.nh};
-      this.nh=this.energy=this.bass=this.diff=0;this.history.push(f);if(this.history.length>40)this.history.shift();
+      const end=start+i+1,frame=end-this.hop,f={end,p:this.energy/this.nh,b:this.bass/this.nh,d:this.diff/this.nh,m:this.bandEnergy/this.nh};
+      this.nh=this.energy=this.bass=this.diff=this.bandEnergy=0;this.history.push(f);if(this.history.length>40)this.history.shift();
       const h=this.history,avg=(key,n,off=0)=>{const z=h.slice(Math.max(0,h.length-n-off),h.length-off);return z.reduce((s,v)=>s+v[key],0)/Math.max(1,z.length);};
       const now=db(avg('p',4)),prior=db(avg('p',6,4)),short=db(f.p),prev=db(avg('p',2,1));
       if(knownAt(frame)){this.lastAttack=frame;this.motion=null;this.anchor=null;this.obs=[];}
@@ -50,6 +51,20 @@ class FastEvidence{
       if(fastEnabled&&!this.pending&&h.length>=10&&prior>gate-5&&short>gate+5&&
          db(f.d)-db(avg('d',5,1))>(fast?8:10)&&rough>.0005&&frame-this.lastAttack>=this.rate*(fast ? .025 : .030)&&!knownAt(frame)){
         this.pending={frame,prior:db(avg('p',6,1)),fast};
+      }
+      // Narrower excitation band avoids broadband noise dominating the derivative.
+      if(this.weakPending&&end-this.weakPending.frame>=this.rate*.020){
+        const q=this.weakPending;this.weakPending=null;
+        if(weakEnabled&&q.frame-this.lastAttack>=this.rate*.035&&!knownAt(q.frame)&&
+           !out.some(e=>Math.abs(e.frame-q.frame)<this.rate*.022)&&
+           db(avg('p',4))>Math.max(gate+2,q.prior+1.0)&&db(avg('m',2))<q.band+2){
+          out.push({frame:q.frame,end,types:['reattack','weak'],confidence:.68,timeBasis:'hop-estimate'});this.lastAttack=q.frame;this.anchor=null;this.obs=[];this.motion=null;
+        }
+      }
+      const band=db(f.m),bandRise=band-db(avg('m',5,1));
+      if(weakEnabled&&!this.weakPending&&h.length>=10&&prior>gate-5&&short>gate+2&&short< -32&&
+         bandRise>6&&rough<.25&&f.m/Math.max(f.p,1e-18)>.012&&frame-this.lastAttack>=this.rate*.035&&!knownAt(frame)){
+        this.weakPending={frame,prior:db(avg('p',6,1)),band};
       }
       if(now<gate-5){this.anchor=null;this.obs=[];this.motion=null;this.pitch=null;this.status='入力待ち';continue;}
       if(!enabled||now<gate+1||end-this.lastPitch<this.rate*.015)continue;
@@ -89,7 +104,8 @@ export class PerformanceDetector{
     let extra=[];
     const s=this.stable,enabled=s.profile==='auto'||s.profile==='bass'||s.profile==='whistle'||s.profile==='custom'&&(s.mask&16);
     const fastEnabled=(s.profile==='auto'||s.profile==='bass'||s.profile==='custom'&&(s.mask&1));
-    if(d&&!this.fault)try{extra=this.fast.push(start,a,d.gate,enabled,fastEnabled,this.stable.candidates.filter(e=>e.frame>=start-this.rate*.06));}catch{this.fault=true;this.fast.reset();}
+    const weakEnabled=fastEnabled&&(s.profile!=='custom'||(s.mask&8)!==0);
+    if(d&&!this.fault)try{extra=this.fast.push(start,a,d.gate,enabled,fastEnabled,this.stable.candidates.filter(e=>e.frame>=start-this.rate*.06),weakEnabled);}catch{this.fault=true;this.fast.reset();}
     // Keep base evidence. The legacy pitch-only path is fallback, not duplicate evidence.
     const combined=known.filter(e=>e.producer!=='pitch-assist'||this.fault);
     for(const x of extra){if(this.stable.candidates.some(e=>primary(e)&&Math.abs(e.frame-x.frame)<=this.rate*.022)||x.frame===undefined||d.clip)continue;
